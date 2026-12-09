@@ -18,10 +18,16 @@ SUITS = ['♠', '♥', '♦', '♣']
 
 class Card:
     # rank: 2..14 (11=J, 12=Q, 13=K, 14=A)
-    def __init__(self, rank, suit):
+    # v15.3: enh — enhancement (нижний регистр: bonus/mult/wild/glass/steel/
+    # stone/gold/lucky), ed — edition (foil/holo/polychrome). API мода отдаёт
+    # их в card['modifier'] (gamestate.lua extract_card_modifier).
+    def __init__(self, rank, suit, enh=None, ed=None):
         self.rank, self.suit = rank, suit
+        self.enh, self.ed = enh, ed
     @property
     def chips(self):                      # ценность карты в фишках
+        if self.enh == 'stone':           # stone: плоские 50, ранга нет
+            return 50
         return 11 if self.rank == 14 else min(self.rank, 10)
     def __repr__(self):
         r = {11:'J',12:'Q',13:'K',14:'A'}.get(self.rank, str(self.rank))
@@ -57,26 +63,112 @@ def hand_base(name, levels=None):
     return chips + dc * lvl, mult + dm * lvl
 
 def classify(cards):
-    """Определить покерную руку из 5 карт -> (название, [индексы计分 карт])."""
+    """Определить покерную руку из 5 карт -> (название, [индексы计分 карт]).
+
+    v15.3 — enhancers (персистентны до конца рана, модифицируют КОЛОДУ):
+    wild = любая ранг/масть (перебираем ранги wild-карты, берём лучшую руку);
+    stone = без ранга и масти, +50 фишек, всегда计分.
+    """
     n = len(cards)
-    ranks = Counter(c.rank for c in cards)
-    counts = sorted(ranks.values(), reverse=True)
-    counts += [0] * (5 - len(counts))   # пэддинг: n<5 (колода иссякла) не должен ронять classify
-    flush = n == 5 and len({c.suit for c in cards}) == 1
-    uniq = sorted(ranks)
-    # стрит (A может быть и старшим, и младшим)
-    straight = n == 5 and len(set(uniq)) == 5 and (
-        uniq[4] - uniq[0] == 4 or uniq == [2, 3, 4, 5, 14])
-    if counts[0] == 5:                      return 'Five of a Kind', list(range(n))
-    if straight and flush:                  return 'Straight Flush', list(range(n))
-    if counts[0] == 4:                      return 'Four of a Kind', [i for i,c in enumerate(cards) if ranks[c.rank]==4]
-    if counts[0] == 3 and counts[1] == 2:   return 'Full House', list(range(n))
-    if flush:                               return 'Flush', list(range(n))
-    if straight:                            return 'Straight', list(range(n))
-    if counts[0] == 3:                      return 'Three of a Kind', [i for i,c in enumerate(cards) if ranks[c.rank]==3]
-    if counts[0] == 2 and counts[1] == 2:   return 'Two Pair', [i for i,c in enumerate(cards) if ranks[c.rank]==2]
-    if counts[0] == 2:                      return 'Pair', [i for i,c in enumerate(cards) if ranks[c.rank]==2]
-    return 'High Card', [cards.index(max(cards, key=lambda c: c.rank))]
+    wilds = [i for i, c in enumerate(cards) if c.enh == 'wild']
+    stones = [i for i, c in enumerate(cards) if c.enh == 'stone']
+    plain = [i for i, c in enumerate(cards)
+             if c.enh not in ('wild', 'stone')]
+    w, s = len(wilds), len(stones)
+    if not w and not s:                   # обычный путь — байт-в-байт как раньше
+        ranks = Counter(c.rank for c in cards)
+        counts = sorted(ranks.values(), reverse=True)
+        counts += [0] * (5 - len(counts))   # пэддинг: n<5 (колода иссякла) не должен ронять classify
+        flush = n == 5 and len({c.suit for c in cards}) == 1
+        uniq = sorted(ranks)
+        # стрит (A может быть и старшим, и младшим)
+        straight = n == 5 and len(set(uniq)) == 5 and (
+            uniq[4] - uniq[0] == 4 or uniq == [2, 3, 4, 5, 14])
+        if counts[0] == 5:                      return 'Five of a Kind', list(range(n))
+        if straight and flush:                  return 'Straight Flush', list(range(n))
+        if counts[0] == 4:                      return 'Four of a Kind', [i for i,c in enumerate(cards) if ranks[c.rank]==4]
+        if counts[0] == 3 and counts[1] == 2:   return 'Full House', list(range(n))
+        if flush:                               return 'Flush', list(range(n))
+        if straight:                            return 'Straight', list(range(n))
+        if counts[0] == 3:                      return 'Three of a Kind', [i for i,c in enumerate(cards) if ranks[c.rank]==3]
+        if counts[0] == 2 and counts[1] == 2:   return 'Two Pair', [i for i,c in enumerate(cards) if ranks[c.rank]==2]
+        if counts[0] == 2:                      return 'Pair', [i for i,c in enumerate(cards) if ranks[c.rank]==2]
+        return 'High Card', [cards.index(max(cards, key=lambda c: c.rank))]
+
+    # --- enhancer-путь ---
+    HAND_ORDER = ['High Card', 'Pair', 'Two Pair', 'Three of a Kind',
+                  'Full House', 'Four of a Kind', 'Straight Flush',
+                  'Five of a Kind']
+    def rank_name(counts):
+        c = sorted(counts, reverse=True) + [0] * 5
+        if c[0] == 5: return 'Five of a Kind'
+        if c[0] == 4: return 'Four of a Kind'
+        if c[0] == 3 and c[1] == 2: return 'Full House'
+        if c[0] == 3: return 'Three of a Kind'
+        if c[0] == 2 and c[1] == 2: return 'Two Pair'
+        if c[0] == 2: return 'Pair'
+        return 'High Card'
+
+    base_ranks = Counter(cards[i].rank for i in plain)
+    uniq = sorted(base_ranks)
+    # флеш: у stone нет масти; каждая wild закрывает по «лишней» масти
+    suits = {cards[i].suit for i in plain}
+    flush = (n == 5 and not stones
+             and (len(suits) <= 1 or w >= len(suits) - 1))
+    # стрит: wild заполняют пропуски (диапазон <= 4, пропусков <= wild);
+    # A может быть младшим; stone ранга не имеют
+    straight = False
+    if n == 5 and not stones:
+        if len(uniq) == 5 and not wilds:
+            straight = (uniq[4] - uniq[0] == 4 or uniq == [2, 3, 4, 5, 14])
+        elif wilds and len(uniq) >= 3:
+            for u in (uniq, [1 if r == 14 else r for r in uniq]):
+                if u and max(u) - min(u) <= 4 and \
+                        (max(u) - min(u) + 1 - len(u)) <= w:
+                    straight = True
+                    break
+
+    # ранговая часть: wild-карты пробуем «выдать» за каждый ранг (лучшая рука)
+    def with_wild(r):
+        cnt = dict(base_ranks)
+        if r is None:
+            return {0: w} if w else {}   # только wild (или вообще без рангов)
+        cnt[r] = cnt.get(r, 0) + w
+        return cnt
+    cands = uniq if uniq else [None]
+    best = None
+    for r in cands:
+        nm = rank_name(with_wild(r).values())
+        key = (HAND_ORDER.index(nm), r if r is not None else -1)
+        if best is None or key > best[0]:
+            best = (key, nm, r)
+    _, name, brank = best
+
+    if straight and flush:
+        name, scoring = 'Straight Flush', list(range(n))
+    elif flush:
+        name, scoring = 'Flush', list(range(n))
+    elif straight:
+        name, scoring = 'Straight', list(range(n))
+    elif name in ('Pair', 'Two Pair', 'Three of a Kind', 'Full House',
+                  'Four of a Kind', 'Five of a Kind'):
+        cnt = with_wild(brank)
+        if name == 'Two Pair':
+            used = sorted([r for r, v in cnt.items() if v >= 2],
+                          reverse=True)[:2]
+        elif name == 'Full House':
+            tri = sorted([r for r, v in cnt.items() if v >= 3], reverse=True)
+            pr = sorted([r for r, v in cnt.items() if v == 2], reverse=True)
+            used = tri[:1] + pr[:1]
+        else:
+            used = [brank] if brank is not None else []
+        used_set = set(used)
+        scoring = (wilds + stones
+                   + [i for i in plain if cards[i].rank in used_set])
+    else:                                # High Card (стрит/флеш не было)
+        hi = max(plain, key=lambda i: cards[i].rank) if plain else None
+        scoring = stones + wilds + ([hi] if hi is not None else [])
+    return name, scoring
 
 # ================= 2. Жокеры (расширяемый реестр) =================
 # Каждый жокер: fn(ctx) -> (chips, mult_delta). ctx — данные о руке.
@@ -84,9 +176,13 @@ def classify(cards):
 class ctx_:  # контекст для подсчёта
     def __init__(self, hand, scoring):
         self.hand, self.scoring = hand, scoring      # вся рука /计分 карты
-        self.suits = Counter(c.suit for c in scoring)
-        self.ranks = Counter(c.rank for c in scoring)
-        self.counts = Counter(c.rank for c in hand)  # все сыгранные ранги
+        # v15.3: stone-карты не имеют ранга и масти — в счётчики джокеров не
+        # считаем (иначе «K»-stone давал бы Scholar/Smiley и т.п.)
+        sc = [c for c in scoring if c.enh != 'stone']
+        self.suits = Counter(c.suit for c in sc)
+        self.ranks = Counter(c.rank for c in sc)
+        self.counts = Counter(c.rank for c in hand   # все сыгранные ранги
+                              if c.enh != 'stone')
         self.deck = []          # остаток колоды (для Blue Joker и пр.)
         self.discards_left = 0  # для Banner / Mystic Summit
         self.hands_left = 1     # для Acrobat
@@ -183,12 +279,22 @@ def score_play(hand, idxs, joker_names, levels=None, deck=None, discards_left=0,
     name, scoring = classify(cards)
     chips, mult = hand_base(name, levels)
     chips += sum(cards[i].chips for i in scoring)    # фишки计分 карт
+    # v15.3: enhancers и editions СЧИТЫВАЮТСЯ (персистентны до конца рана)
+    mul = 1.0
+    for i in scoring:
+        c = cards[i]
+        if c.enh == 'bonus':       chips += 30       # +30 фишек
+        elif c.enh == 'mult':      mult += 4         # +4 mult
+        elif c.enh == 'glass':     mul *= 2          # x2 (риск 25%: игнорируем)
+        elif c.enh == 'lucky':     mult += 4         # EV: 1/5 на +20 mult
+        if c.ed == 'foil':         chips += 50
+        elif c.ed == 'holo':       mult += 10
+        elif c.ed == 'polychrome': mul *= 1.5
     c = ctx_(cards, [cards[i] for i in scoring])    # counts — по СЫГРАННЫМ, не по всей руке
     c.deck = deck or []
     c.discards_left = discards_left
     c.hands_left = hands_left
     c.hand_name = name
-    mul = 1.0
     for jn in joker_names:
         if jn in JOKERS:
             dc, dm = JOKERS[jn](c)

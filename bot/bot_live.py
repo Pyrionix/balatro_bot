@@ -190,8 +190,7 @@ def _state_from_gs(gs, boss_suits=frozenset(), no_repeat=False,
                    played_types=frozenset(), mouth_type=None):
     """Собрать локальное состояние из gamestate (общий код для MCTS и выбора
     типа The Mouth)."""
-    hand = [bb.Card(r, SUIT_MAP[s]) for r, s in
-            (parse_card(c['key']) for c in _area_cards(gs.get('hand')))]
+    hand = [_bb_card(c) for c in _area_cards(gs.get('hand'))]
     # Реальный остаток колоды из API (поле `cards` = G.deck). Если игра его
     # отдала — используем как есть (точный порядок тасовки, роллауты честные);
     # иначе — запасной синтетический остаток.
@@ -200,8 +199,7 @@ def _state_from_gs(gs, boss_suits=frozenset(), no_repeat=False,
         if not getattr(mcts_action, '_deck_logged', False):
             mcts_action._deck_logged = True
             log(f"[колода] использую РЕАЛЬНЫЙ остаток из API: {len(real)} карт")
-        deck = [bb.Card(r, SUIT_MAP[s]) for r, s in
-                (parse_card(c['key']) for c in real)]
+        deck = [_bb_card(c) for c in real]
     else:
         if not getattr(mcts_action, '_deck_logged', False):
             mcts_action._deck_logged = True
@@ -250,6 +248,20 @@ def _area_cards(area):
     if isinstance(c, dict):
         c = [c[k] for k in sorted(c, key=lambda x: int(x))]
     return c or []
+
+def _bb_card(gc):
+    """Карта gamestate (dict) -> bb.Card.
+
+    v15.3: тянем enhancement/edition из card['modifier'] (API мода отдаёт их
+    в верхнем регистре: 'BONUS', 'POLYCHROME'; нормализуем в нижний).
+    Таро/спектрал-карты меняют карты НАВСЕГДА до конца рана — MCTS должен
+    видеть улучшенную колоду, иначе недооценивает флеш/glass-стек.
+    """
+    r, s = parse_card(gc['key'])
+    m = gc.get('modifier') or {}
+    enh = (m.get('enhancement') or '').lower() or None
+    ed = (m.get('edition') or '').lower() or None
+    return bb.Card(r, SUIT_MAP[s], enh=enh, ed=ed)
 
 def use_consumables(gs):
     """Активировать консьюмаблы: ВСЕ планеты (без use бонусов не дают!)
@@ -392,7 +404,9 @@ def _card_first_score(card):
             base = int(rank)
         except ValueError:
             base = 0
-    enh = (card.get('modifier') or {}).get('enhancement') or ''
+    enh = ((card.get('modifier') or {}).get('enhancement') or '').lower()
+    ed = ((card.get('modifier') or {}).get('edition') or '').lower()
+    # API мода отдаёт enhancement/edition ВЕРХНИМ регистром ('BONUS') — с 10.12
     if enh == 'mult':
         base += 6          # +4 mult пересчитывается при ретриггере
     elif enh == 'bonus':
@@ -401,6 +415,8 @@ def _card_first_score(card):
         base *= 2          # x2 mult
     elif enh == 'stone':
         base = 40          # плоские 50 chips без ранга
+    if ed == 'polychrome':
+        base = int(base * 1.5)
     return base
 
 def reorder_for_first_card(gs, idxs):
@@ -704,8 +720,10 @@ def main(seed=None, max_ante=5):
             if kind == 'play' and eye_active and len(idxs) == 5:
                 # фиксируем тип руки для The Eye: MCTS не предложит его снова
                 try:
-                    played = [bb.Card(r, SUIT_MAP[s]) for r, s in
-                              (parse_card(k) for k in cards)]
+                    hmap = {c['key']: _bb_card(c)
+                            for c in _area_cards(gs.get('hand'))}
+                    played = [hmap.get(k) or bb.Card(*parse_card(k))
+                              for k in cards]
                     eye_played.add(bb.classify(played)[0])
                 except Exception:
                     pass
