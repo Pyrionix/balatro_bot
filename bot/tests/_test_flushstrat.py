@@ -1,0 +1,120 @@
+# -*- coding: utf-8 -*-
+r"""v15.4-эксперимент: bot_live_flush.py (стратегия ФЛЕШ-СТЕК) — юнит-тесты.
+
+Проверяем без API:
+  * изолированная память ранов (bot_memory_flush.json);
+  * бусты оценки магазина: флеш-джокеры +6, масть-джокеры +3, Юпитер +8;
+  * HAND_FREQ: Flush стал самой частой рукой;
+  * deck_target_suit: доминанта колоды, фолбэк на руку;
+  * план модификаторов: sigil всегда (кроме готового флеша), масть-таро
+    в масть колоды с порогом 2, ouija никогда, familiar всегда, lovers
+    на целевой масти.
+
+Запуск: py bot\tests\_test_flushstrat.py
+"""
+import sys
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
+import bot_live_flush as blf
+import shop as sh
+
+
+def mk(keys, cons=(), money=10, deck=None):
+    g = {'money': money,
+         'consumables': {'limit': 2,
+                         'cards': [{'key': k} for k in cons]},
+         'hand': {'limit': 8, 'cards': [{'key': k} for k in keys]}}
+    if deck is not None:
+        g['deck'] = {'cards': [{'key': k} for k in deck]}
+    return g
+
+
+ok = True
+
+def check(name, cond):
+    global ok
+    print(('✔' if cond else '✘'), name)
+    ok = ok and cond
+
+
+# 1) память изолирована от основного бота
+check('память bot_memory_flush.json',
+      blf.MEMORY_FILE.replace('\\', '/').endswith('bot_memory_flush.json'))
+
+# 2) бусты оценки
+e, _, why = blf._evaluate_card_flush({'key': 'j_droll'})
+check('j_droll получил буст', e >= 6 and 'флеш-стек' in why)
+e, _, why = blf._evaluate_card_flush({'key': 'c_jupiter'})
+check('юпитер получил буст', e >= 8 and 'ЮПИТЕР' in why)
+e, _, _ = blf._evaluate_card_flush({'key': 'j_greedy_joker'})
+check('масть-джокер получил буст', e == 3 + blf.FLUSH_BOOST // 2)
+e0, _, _ = sh.evaluate_card({'key': 'j_droll'})  # оригинал не тронут в shop
+import importlib
+check('shop.evaluate_card подменён обёрткой (в этом процессе)',
+      sh.evaluate_card is blf._evaluate_card_flush)
+
+# 3) HAND_FREQ: флеш — главная рука
+check('flush самая частая рука',
+      max(sh.HAND_FREQ, key=sh.HAND_FREQ.get) == 'Flush'
+      and sh.HAND_FREQ['Flush'] == 0.35)
+
+# 4) deck_target_suit
+g = mk(['H_2', 'D_3'], deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4'])
+check('доминанта колоды', blf.deck_target_suit(g) == 'C')
+g = mk(['H_2', 'H_3', 'H_5', 'D_4', 'S_7'])
+check('фолбэк на руку (колоды нет)', blf.deck_target_suit(g) == 'H')
+
+# 5) план: familiar всегда первым приоритетом
+plan = blf.plan_hand_modifiers(mk(['H_2', 'D_3', 'C_5', 'S_7', 'H_9', 'D_J'],
+                                  cons=['c_incantation']))
+check('incantation в плане', any(k == 'c_incantation' for k, _, _ in plan))
+
+# 6) sigil ВСЕГДА (даже при паре) — движок стека
+plan = blf.plan_hand_modifiers(mk(['H_2', 'H_2', 'C_5', 'S_7', 'H_9', 'D_J'],
+                                  cons=['c_sigil']))
+check('sigil при паре (в отличие от основного бота)',
+      any(k == 'c_sigil' for k, _, _ in plan))
+
+# 7) sigil НЕ берём при готовом флеше с парой (5+ целевой масти и пара)
+plan = blf.plan_hand_modifiers(mk(['C_2', 'C_3', 'C_5', 'C_7', 'C_9',
+                                   'D_7', 'S_J'],
+                                  cons=['c_sigil']))
+check('sigil не ломает готовый флеш', not any(k == 'c_sigil' for k, _, _ in plan))
+
+# 8) ouija никогда
+plan = blf.plan_hand_modifiers(mk(['H_5', 'D_5', 'C_5', 'S_5', 'H_9', 'D_J'],
+                                  cons=['c_ouija']))
+check('ouija никогда', not any(k == 'c_ouija' for k, _, _ in plan))
+
+# 9) масть-таро: красит в масть КОЛОДЫ, порог 2
+g = mk(['C_2', 'C_5', 'H_3', 'D_4', 'S_7'], cons=['c_moon'],
+       deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4'])
+plan = blf.plan_hand_modifiers(g)
+st = [p for p in plan if p[0] == 'c_moon']
+check('c_moon: 3 цели НЕ-трефы',
+      len(st) == 1 and sorted(st[0][1]) == [2, 3, 4])
+
+# 10) масть-таро НЕ красит в масть, которой нет в руке (порог 2 не пройден)
+g = mk(['H_2', 'D_3', 'C_5', 'S_7', 'H_9'], cons=['c_moon'],
+       deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4'])
+plan = blf.plan_hand_modifiers(g)
+check('таро мимо порога не тратим', not any(k == 'c_moon' for k, _, _ in plan))
+
+# 11) sigil вытесняет таро/lovers (конфликт: sigil сам перекрасит руку)
+g = mk(['C_2', 'C_5', 'H_3', 'D_4', 'S_7'],
+       cons=['c_sigil', 'c_moon', 'c_lovers'], money=30)
+plan = blf.plan_hand_modifiers(g)
+keys_plan = [k for k, _, _ in plan]
+check('sigil вытесняет таро/lovers',
+      'c_sigil' in keys_plan and 'c_moon' not in keys_plan
+      and 'c_lovers' not in keys_plan)
+
+# 12) lovers: wild на сильнейшую карту ЦЕЛЕВОЙ масти колоды
+g = mk(['C_2', 'C_K', 'H_3', 'D_4', 'S_7'], cons=['c_lovers'], money=30,
+       deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4'])
+plan = blf.plan_hand_modifiers(g)
+lv = [p for p in plan if p[0] == 'c_lovers']
+check('lovers на C_K (сильнейший треф)',
+      len(lv) == 1 and lv[0][1] == [1])
+
+print('\n' + ('ВСЕ ТЕСТЫ ФЛЕШ-СТЕКА ЗЕЛЁНЫЕ ✔' if ok else 'ЕСТЬ ПАДЕНИЯ ✘'))
+sys.exit(0 if ok else 1)
