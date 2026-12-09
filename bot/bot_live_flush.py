@@ -496,25 +496,32 @@ def reorder_for_first_card(gs, idxs):
                else ' (Hanging Chad: ретриггер)'))
     return perm, new_idxs, note
 
+FLUSH_SIGIL_SHARE = 0.35   # правило юзера 10.12: см. plan_hand_modifiers
+
+def deck_suit_share(gs):
+    """(масть-доминанта, её доля в колоде) по ВИДИМЫМ картам; фолбэк на руку.
+    Доля считается от числа распознанных карт источника."""
+    src = _area_cards(gs.get('deck')) or _area_cards(gs.get('hand'))
+    suits = Counter(k.split('_')[0] for k in
+                    (c.get('key') for c in src) if k and '_' in k)
+    if not suits:
+        return None, 0.0
+    s, n = suits.most_common(1)[0]
+    return s, n / sum(suits.values())
+
 def deck_target_suit(gs):
     """Целевая масть флеш-стека: доминанта КОЛОДЫ (что уже накопилось через
     Sigil/таро/улучшенные карты); если колода не видна — доминанта руки."""
-    deck = _area_cards(gs.get('deck'))
-    if deck:
-        suits = Counter(k.split('_')[0] for k in
-                        (c.get('key') for c in deck) if k and '_' in k)
-        if suits:
-            return suits.most_common(1)[0][0]
-    hand = _area_cards(gs.get('hand'))
-    suits = Counter(k.split('_')[0] for k in
-                    (c.get('key') for c in hand) if k and '_' in k)
-    return suits.most_common(1)[0][0] if suits else 'H'
+    target, _ = deck_suit_share(gs)
+    return target or 'H'
 
 def plan_hand_modifiers(gs):
     """План модификаторов руки — ФЛЕШ-СТЕК (клон bot_live.py, 10.12).
     Возвращает [(key, targets|None, note), ...]; targets — индексы карт руки.
     Отличия от основного бота:
-      * Sigil берётся ВСЕГДА (копим масть-стек, а не бережём руку);
+      * Sigil ТОЛЬКО пока доминанты нет (доля масти < 35%): API не даёт
+        выбрать масть, при готовом стеке Sigil перекрасил бы в случайную
+        и размал его (правило юзера 10.12);
       * масть-таро красит в масть доминанты КОЛОДЫ (порог 2, а не 3);
       * Ouija отключён (ранги не наш путь);
       * enhanced-карты (Familiar/Grim/Incantation) — по-прежнему всегда."""
@@ -530,7 +537,8 @@ def plan_hand_modifiers(gs):
     max_rank, max_rank_n = ranks.most_common(1)[0]
     has_pair = max_rank_n >= 2
     money = gs.get('money', 0) or 0
-    target = deck_target_suit(gs)
+    target, dom_share = deck_suit_share(gs)
+    target = target or 'H'
     target_n = suits.get(target, 0)
 
     # 1) spectral с чистой выгодой: жгут 1 карту, кладут улучшенные (рука растёт)
@@ -540,13 +548,14 @@ def plan_hand_modifiers(gs):
         if k in cons:
             plan.append((k, None, note))
 
-    # 2) Sigil: вся рука в одну масть — ГЛАВНЫЙ движок стека. Берём всегда,
-    #    кроме случая «уже собираем флеш прямо сейчас» (5+ целевой масти и
-    #    пара): там рука и так почти флеш, не ломаем победный расклад.
-    if 'c_sigil' in cons and not (target_n >= 5 and has_pair):
+    # 2) Sigil: вся рука в одну масть. ПРАВИЛО ЮЗЕРА 10.12: API не даёт
+    #    выбрать масть — игра перекрашивает в СЛУЧАЙНУЮ. Пока доминанты нет
+    #    (доля < 35%) — Sigil это шанс ЗАЛОЖИТЬ стек; когда доминанта уже
+    #    35%+ — Sigil риск РАЗМЫТЬ стек случайной мастью: НЕ берём.
+    if 'c_sigil' in cons and dom_share < FLUSH_SIGIL_SHARE:
         plan.append(('c_sigil', None,
-                     f'вся рука -> 1 масть (стек: цель {target}, '
-                     f'в руке {target_n})'))
+                     f'вся рука -> 1 масть (доминанты нет: {target} '
+                     f'{dom_share:.0%} < 35%)'))
 
     # 3) Ouija в флеш-стеке НЕ используем (ранги не наш путь).
 

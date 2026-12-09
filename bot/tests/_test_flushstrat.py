@@ -68,17 +68,23 @@ plan = blf.plan_hand_modifiers(mk(['H_2', 'D_3', 'C_5', 'S_7', 'H_9', 'D_J'],
                                   cons=['c_incantation']))
 check('incantation в плане', any(k == 'c_incantation' for k, _, _ in plan))
 
-# 6) sigil ВСЕГДА (даже при паре) — движок стека
-plan = blf.plan_hand_modifiers(mk(['H_2', 'H_2', 'C_5', 'S_7', 'H_9', 'D_J'],
-                                  cons=['c_sigil']))
-check('sigil при паре (в отличие от основного бота)',
-      any(k == 'c_sigil' for k, _, _ in plan))
+# 6) sigil берётся, когда ДОМИНАНТЫ НЕТ (доля < 35%): шанс заложить стек
+g = mk(['H_2', 'D_3', 'C_5', 'S_7', 'H_9', 'D_J'], cons=['c_sigil'],
+       deck=['H_2', 'D_3', 'C_5', 'S_7', 'H_9', 'D_J', 'C_4', 'S_K'])
+check('sigil без доминанты (<35%)',
+      any(k == 'c_sigil' for k, _, _ in blf.plan_hand_modifiers(g)))
 
-# 7) sigil НЕ берём при готовом флеше с парой (5+ целевой масти и пара)
+# 7) ПРАВИЛО ЮЗЕРА: доминанта 35%+ -> sigil НЕ берём (перекрасит в случайную)
 plan = blf.plan_hand_modifiers(mk(['C_2', 'C_3', 'C_5', 'C_7', 'C_9',
                                    'D_7', 'S_J'],
                                   cons=['c_sigil']))
-check('sigil не ломает готовый флеш', not any(k == 'c_sigil' for k, _, _ in plan))
+check('sigil при доминанте 35%+ не берётся',
+      not any(k == 'c_sigil' for k, _, _ in plan))
+
+# 7b) deck_suit_share: доля считается от источника
+_, share = blf.deck_suit_share(mk([], deck=['C_2', 'C_5', 'C_9',
+                                            'H_3', 'D_4', 'S_7', 'H_K', 'D_A']))
+check('доля треф 3/8', abs(share - 3 / 8) < 1e-9)
 
 # 8) ouija никогда
 plan = blf.plan_hand_modifiers(mk(['H_5', 'D_5', 'C_5', 'S_5', 'H_9', 'D_J'],
@@ -99,13 +105,13 @@ g = mk(['H_2', 'D_3', 'C_5', 'S_7', 'H_9'], cons=['c_moon'],
 plan = blf.plan_hand_modifiers(g)
 check('таро мимо порога не тратим', not any(k == 'c_moon' for k, _, _ in plan))
 
-# 11) sigil вытесняет таро/lovers (конфликт: sigil сам перекрасит руку)
-g = mk(['C_2', 'C_5', 'H_3', 'D_4', 'S_7'],
-       cons=['c_sigil', 'c_moon', 'c_lovers'], money=30)
+# 11) sigil (когда взят) вытесняет таро/lovers: рука H 2/6 = 33% < 35%
+g = mk(['H_2', 'D_3', 'C_5', 'S_7', 'H_9', 'D_J'],
+       cons=['c_sigil', 'c_star', 'c_lovers'], money=30)
 plan = blf.plan_hand_modifiers(g)
 keys_plan = [k for k, _, _ in plan]
-check('sigil вытесняет таро/lovers',
-      'c_sigil' in keys_plan and 'c_moon' not in keys_plan
+check('sigil вытесняет star/lovers',
+      'c_sigil' in keys_plan and 'c_star' not in keys_plan
       and 'c_lovers' not in keys_plan)
 
 # 12) lovers: wild на сильнейшую карту ЦЕЛЕВОЙ масти колоды
