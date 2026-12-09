@@ -163,9 +163,10 @@ def parse_boss_debuff(effect):
     t = (effect or '').lower()
     return frozenset(su for word, su in _DEBUFF_SUITS if word in t)
 
-def mcts_action(gs, need, iterations=800, boss_suits=frozenset(),
-                no_repeat=False, played_types=frozenset()):
-    """Собрать локальное состояние из gamestate и вернуть решение MCTS."""
+def _state_from_gs(gs, boss_suits=frozenset(), no_repeat=False,
+                   played_types=frozenset(), mouth_type=None):
+    """Собрать локальное состояние из gamestate (общий код для MCTS и выбора
+    типа The Mouth)."""
     hand = [bb.Card(r, SUIT_MAP[s]) for r, s in
             (parse_card(c['key']) for c in _area_cards(gs.get('hand')))]
     # Реальный остаток колоды из API (поле `cards` = G.deck). Если игра его
@@ -189,7 +190,7 @@ def mcts_action(gs, need, iterations=800, boss_suits=frozenset(),
         _r.Random(0).shuffle(deck)
     s = bb.State.__new__(bb.State)
     s.deck, s.hand = deck, hand
-    s.target = need
+    s.target = 0                    # mcts_action выставляет need после сборки
     s.hands_left = gs['round']['hands_left']
     s.discards_left = gs['round']['discards_left']
     s.discards_total = gs['round'].get('discards_total', 3)   # для бонуса за сбросы
@@ -203,8 +204,22 @@ def mcts_action(gs, need, iterations=800, boss_suits=frozenset(),
     s.boss_suits = boss_suits        # дебафнутые масти босса (правило 09.12)
     s.no_repeat = no_repeat          # The Eye: типы рук не повторять (09.12)
     s.played_types = played_types    # уже сыгранные типы этого раунда
+    s.mouth_type = mouth_type        # The Mouth: единственный тип руки (09.12)
+    return s
+
+def mcts_action(gs, need, iterations=800, boss_suits=frozenset(),
+                no_repeat=False, played_types=frozenset(), mouth_type=None):
+    """Собрать локальное состояние из gamestate и вернуть решение MCTS."""
+    s = _state_from_gs(gs, boss_suits=boss_suits, no_repeat=no_repeat,
+                       played_types=played_types, mouth_type=mouth_type)
+    s.target = need
     act, _ = bb.choose_action(s, iterations=iterations, depth_limit=2, value=True)
     return act
+
+def pick_mouth_type_live(gs):
+    """The Mouth: выбрать тип руки-коммита на весь раунд (один раз за раунд)."""
+    s = _state_from_gs(gs)
+    return bb.pick_mouth_type(s)
 
 def use_consumables(gs):
     """Активировать консьюмаблы: ВСЕ планеты (без use бонусов не дают!)
@@ -287,6 +302,8 @@ def main(seed=None, max_ante=5):
     boss_info = None          # диагностика: имя/эффект Текущего босса
     boss_debuff = frozenset() # дебафнутые масти босса (правило 09.12)
     eye_active = False        # босс The Eye: типы рук не повторять (09.12)
+    mouth_active = False      # босс The Mouth: один тип руки за раунд (09.12)
+    mouth_type = None         # тип руки-коммита, выбран в начале раунда
     eye_played = set()        # типы рук, сыгранные в раунде The Eye
     pending_hand_log = False
     visit_log = []          # решения магазина текущего визита (датасет)
@@ -334,11 +351,23 @@ def main(seed=None, max_ante=5):
                 if eye_active:
                     log('[босс] THE EYE: типы рук не повторяются — MCTS '
                         'рыбачит на новый тип руки')
+                # правило юзера 09.12: The Mouth — один тип руки за раунд;
+                # чужие розыгрыши игра обнуляет (баг рана 501)
+                mouth_active = (boss_info['name'] == 'The Mouth'
+                                or ('only' in eff and 'hand type' in eff))
+                if mouth_active:
+                    log('[босс] THE MOUTH: один тип руки за раунд — '
+                        'коммитимся на сильнейший тип')
+                if not mouth_active:
+                    mouth_type = None
             else:
                 boss_info = None
                 boss_debuff = frozenset()
                 eye_active = False
+                mouth_active = False
+                mouth_type = None
             eye_played = set()   # раунд начался — счётчик типов обнулён
+            mouth_type = None    # новый раунд — тип The Mouth выбирается заново
             current_blind = ('boss' if blind.get('type') == 'BOSS'
                              else blind.get('name', '?').lower())
             blind_ante = gs['ante_num']     # запоминаем анту ДО select
@@ -365,11 +394,23 @@ def main(seed=None, max_ante=5):
                 hand_keys = ' '.join(c['key'] for c in gs['hand']['cards'])
                 log(f"Исходная рука блайнда: {hand_keys}")
             need = target - rnd['chips']
+            # The Mouth: в начале раунда один раз выбираем тип-коммит (правило
+            # юзера 09.12); дальше MCTS предлагает только игры этого типа
+            if mouth_active and mouth_type is None:
+                try:
+                    mouth_type = pick_mouth_type_live(gs)
+                    log(f"[босс] THE MOUTH: коммит на тип '{mouth_type}' "
+                        'на весь раунд')
+                except Exception as e:
+                    log(f'[босс] THE MOUTH: не удалось выбрать тип ({e}) — '
+                        'играем без коммита')
+                    mouth_active = False
             # Работаем только с MCTS (greedy-эвристика убрана из сравнений).
             kind, idxs = mcts_action(gs, need, iterations=iters,
                                      boss_suits=boss_debuff,
                                      no_repeat=eye_active,
-                                     played_types=frozenset(eye_played))
+                                     played_types=frozenset(eye_played),
+                                     mouth_type=mouth_type)
             cards = [gs['hand']['cards'][i]['key'] for i in idxs]
             # уровни рук (планеты) — видно по логам, учитывал ли MCTS прокачку
             lv = {n: (h or {}).get('level', 1)

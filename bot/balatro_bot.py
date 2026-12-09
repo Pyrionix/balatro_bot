@@ -215,6 +215,7 @@ class State:
         self.boss_suits = frozenset()           # дебафф босса: масти «в отпад»
         self.no_repeat = False                  # The Eye: руки-типы не повторять
         self.played_types = frozenset()         # типы рук, сыгранные в раунде
+        self.mouth_type = None                  # The Mouth: единственный тип руки
 
     def clone(self):
         s = State.__new__(State)
@@ -226,6 +227,7 @@ class State:
         s.boss_suits = getattr(self, 'boss_suits', frozenset())
         s.no_repeat = getattr(self, 'no_repeat', False)
         s.played_types = getattr(self, 'played_types', frozenset())
+        s.mouth_type = getattr(self, 'mouth_type', None)
         return s
 
     def apply(self, action):
@@ -447,26 +449,44 @@ def _best_play_av(s):
     Если всех типов не осталось — фолбэк на обычный best (играем что есть).
     Возвращает (idxs, gained) выбранного хода — gained для решения о сбросе."""
     pt = getattr(s, 'played_types', frozenset()) if getattr(s, 'no_repeat', False) else frozenset()
+    mouth = getattr(s, 'mouth_type', None)
     best_a = best_g = None
     alt_a = alt_g = None
     for a in all_plays(s.hand):
         gained, nm, _, _ = score_play(s.hand, a[1], s.jokers,
                                       getattr(s, 'levels', {}),
                                       s.deck, s.discards_left, s.hands_left)
+        if mouth and nm != mouth:
+            # The Mouth (правило 09.12): чужой тип — обнулённые очки и сожжённая
+            # рука; в роллаутах такие игры не рассматриваем вовсе
+            continue
         if best_g is None or gained > best_g:
             best_a, best_g = a[1], gained
-        if pt and nm not in pt and (alt_g is None or gained > alt_g):
+        if (pt and nm not in pt) and (alt_g is None or gained > alt_g):
             alt_a, alt_g = a[1], gained
     if alt_a is not None:
         return alt_a, alt_g
-    return best_a, best_g
+    return best_a, (best_g or 0)
 
 def _rollout_action(s):
     """Политика прокрутки: играть лучшую руку; сбрасывать только если рука
     мусорная (high card / пара / две пары / тройка), цель одним ходом не
     берётся и ещё есть дискорды. Иначе играем, даже если рука не дотягивает
     до «ваншота»."""
+    if not s.hand:
+        # колода пуста: жжём сброс без карт, чтобы роллаут не завис
+        return ('discard', [])
     act_idxs, gained = _best_play_av(s)
+    if act_idxs is None:
+        # The Mouth: сыгрываемого типа нет — рыбачим сбросом (или вынужденно
+        # играем, если сбросов не осталось)
+        plays = all_plays(s.hand)
+        if s.discards_left > 0:
+            junk = _junk_for_discard(s, set())
+            if junk:
+                junk.sort(key=_discard_sort_key(s, affinity_suits(s.jokers)))
+                return ('discard', junk[:5])
+        return ('play', plays[0][1]) if plays else ('discard', [0])
     act = ('play', act_idxs)
     nm = classify([s.hand[i] for i in act_idxs])[0]
     if (nm in _WEAK_HANDS and gained < s.target - s.score
@@ -532,6 +552,26 @@ def _actions_for(state, top_plays=8):
         ev2 = [t for t in ev if t[0][1] not in pt]
         if ev2:
             ev = ev2
+    # The Mouth (правило юзера 09.12): за раунд играется ТОЛЬКО один тип руки —
+    # чужие розыгрыши игра обнуляет (баг рана 501: стрит -> флеш -> пара при
+    # The Mouth, три сожжённые руки в ноль). Предлагаем только игры выбранного
+    # типа; если его комбинации нет — только сброс (рыбалка на этот тип).
+    mouth = getattr(state, 'mouth_type', None)
+    if mouth:
+        ev_m = [t for t in ev if t[0][1] == mouth]
+        if ev_m:
+            ev = ev_m
+        elif state.discards_left > 0:
+            # сыгрываемого типа нет: сбрасываем одиночки (дубли ранга бережём —
+            # из них рыбачим коммит-тип)
+            cnts = Counter(c.rank for c in state.hand)
+            order = sorted(range(len(state.hand)),
+                           key=lambda i: (cnts[state.hand[i].rank] >= 2,
+                                          state.hand[i].rank))
+            return [('discard', order[:5])]
+        # нет сбросов и нет сыгрываемого типа — вынужденная игра (лучшая из
+        # чужих; очки обнулятся, но ходы тратить всё равно придётся)
+        return [a for _, a in ev[:1]] if plays else []
     keeps = [a for _, a in ev[:top_plays]]
     if not keeps:
         return []
@@ -569,6 +609,57 @@ def _actions_for(state, top_plays=8):
         return strong[:top_plays]
     # Мусорная рука-ваншот, или сбросов нет, или сбрасывать нечем — играем лучшую.
     return keeps
+
+# --- The Mouth (правило юзера 09.12): один тип руки на весь раунд ---
+# Синтетические 5-карточные руки для оценки типов, которых СЕЙЧАС нет в руке
+# (рыбалка на коммит-тип): score_play по ним учитывает планет-уровни и
+# аддитивных джокеров — например, Droll Joker поднимает пол флеша.
+_SYNTH_HANDS = {
+    'High Card':       [(2, '♠'), (4, '♥'), (6, '♦'), (8, '♣'), (10, '♠')],
+    'Pair':            [(9, '♠'), (9, '♥'), (5, '♦'), (3, '♣'), (2, '♥')],
+    'Two Pair':        [(9, '♠'), (9, '♥'), (5, '♦'), (5, '♣'), (2, '♥')],
+    'Three of a Kind': [(9, '♠'), (9, '♥'), (9, '♦'), (5, '♣'), (2, '♥')],
+    'Straight':        [(9, '♠'), (8, '♥'), (7, '♦'), (6, '♣'), (5, '♥')],
+    'Flush':           [(13, '♠'), (11, '♠'), (9, '♠'), (6, '♠'), (4, '♠')],
+    'Full House':      [(9, '♠'), (9, '♥'), (9, '♦'), (5, '♣'), (5, '♥')],
+    'Four of a Kind':  [(9, '♠'), (9, '♥'), (9, '♦'), (9, '♣'), (2, '♥')],
+    'Straight Flush':  [(9, '♠'), (8, '♠'), (7, '♠'), (6, '♠'), (5, '♠')],
+}
+
+def _synth_power(state, name):
+    """Оценка руки-типа по синтетической комбинации (джокеры + уровни)."""
+    cards = [Card(r, su) for r, su in _SYNTH_HANDS[name]]
+    g, _, _, _ = score_play(cards, list(range(len(cards))), state.jokers,
+                            getattr(state, 'levels', {}), state.deck,
+                            state.discards_left, state.hands_left)
+    return g
+
+def pick_mouth_type(state):
+    """The Mouth: выбрать тип руки, на который коммитимся на весь раунд.
+    Критерий: лучший реальный счёт score_play по этой руке; типы, которых в
+    руке НЕТ, оцениваем синтетикой с понижением ×0.3 (шанс нарыбачить не
+    равен силе в вакууме). Пять-одинаковых не коммитим (недостижимо)."""
+    levels = getattr(state, 'levels', {})
+    by_name = {}
+    for a in all_plays(state.hand):
+        g, nm, _, _ = score_play(state.hand, a[1], state.jokers, levels,
+                                 state.deck, state.discards_left,
+                                 state.hands_left)
+        if nm not in by_name or g > by_name[nm]:
+            by_name[nm] = g
+    best, best_p = None, -1.0
+    for name in HANDS:
+        if name == 'Five of a Kind':
+            continue
+        if name in by_name:
+            p = float(by_name[name])
+        else:
+            # стрит-флеш — редчайшая рука: коммит на неё почти всегда ошибка
+            p = _synth_power(state, name) * (0.15 if name == 'Straight Flush'
+                                             else 0.3)
+        if p > best_p:
+            best, best_p = name, p
+    return best
 
 class MNode:
     def __init__(self, state, parent=None, action=None):
