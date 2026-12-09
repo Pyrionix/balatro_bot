@@ -596,7 +596,9 @@ def main(seed=None, max_ante=5):
                     else:
                         gs = call('buy', {'card': d['idx']})
                     gs = call('gamestate')
-                    if d.get('tag') == 'planet':
+                    if d.get('tag') == 'planet' or d.get('key') == 'c_hermit':
+                        # планету — сразу на руку; Hermit — сразу удвоить
+                        # (иначе слот консьюмабла занят впустую)
                         use_consumables(gs)
                     if d.get('key') == 'v_seed_money':
                         seed_money = True

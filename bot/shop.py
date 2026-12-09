@@ -672,6 +672,23 @@ def decide(gs, rerolls_done=0, bought_run=0, aggro_keep=None):
             why += ' | DECAY: во второй половине слабее'
         evals.append({'pos': pos, 'key': key, 'price': price,
                       'eff': eff, 'tag': tag, 'syn': syn, 'top': on_top})
+        # v14.3 (ран 543: два раза отдан c_hermit по $3 при $30-44 в магазине;
+        # use_consumables активирует Hermit бесплатно -> +min(money,20)):
+        # покупка Hermit — печатный станок денег. Фаза 1 — только под угрозой
+        # (правило юзера «копим на интерес»); нужен свободный слот консьюмабла.
+        if key == 'c_hermit' and cons_cnt < 2 and money >= 15:
+            gain = min(money, 20) - price
+            if gain >= 8 and (phase == 2 or thr):
+                cand = {'action': 'buy', 'idx': pos, 'key': key,
+                        'cat': 'econ', 'price': price, 'eff': gain,
+                        'value': round(gain / max(price, 1), 2),
+                        'why': (f'Hermit: +${min(money, 20)} за ${price} '
+                                f'(печатный станок денег)'),
+                        'tag': 'hermit'}
+                if (best is None
+                        or (gain, gain / max(price, 1))
+                        > (best['eff'], best['value'])):
+                    best = dict(cand)
         if tag in ('bad', 'other', 'unknown'):
             continue
         # аварийный режим ослабляет лимит только для комбата/планет;
