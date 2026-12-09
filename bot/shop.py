@@ -619,10 +619,6 @@ def decide(gs, rerolls_done=0, bought_run=0, aggro_keep=None):
     top = top_hand(hands_data, owned_keys)
     econ_cnt = sum(1 for k in owned_keys
                    if (JOKER_DB.get(k) or ('', '', 0))[1] == 'econ')
-    min_eff, min_value = ((THREAT_MIN_EFF, THREAT_MIN_VALUE)
-                          if phase == 1 else (4, 0.7))
-    combat_cats = ('mult', 'xmult', 'chips', 'scaling')
-
     # --- ВАРИАНТ Б (юзер, 08.12): аварийный режим ---
     # фаза 1 + есть угроза + наша боевая мощь НЕ дотягивает до нормы анты
     # -> можно тратить резерв (кроме последнего $1) на комбат. Без угрозы
@@ -630,6 +626,13 @@ def decide(gs, rerolls_done=0, bought_run=0, aggro_keep=None):
     need = COMBAT_NEED.get(gs.get('ante_num', 1), 40)
     emergency = bool(thr and phase == 1 and c_eff < need)
     reserve_now = 1 if emergency else RESERVE
+    # под угрозой В ЛЮБОЙ фазе — ослабленные пороги покупки (раны 505/508/
+    # 509: в фазе 2 бот держал $25-35 при боевой мощи ниже нормы анты и
+    # уходил из магазина, «брать нечего» — мёртвый кэш перед смертью)
+    min_eff, min_value = ((THREAT_MIN_EFF, THREAT_MIN_VALUE)
+                          if (phase == 1 or (thr and c_eff < need))
+                          else (4, 0.7))
+    combat_cats = ('mult', 'xmult', 'chips', 'scaling')
 
     meta = {'phase': phase, 'threat': thr, 'combat_eff': c_eff,
             'top_hand': top}
