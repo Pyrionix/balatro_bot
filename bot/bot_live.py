@@ -7,6 +7,7 @@
 Полный MCTS-поиск подключим вторым шагом.
 """
 import json, os, sys, time, urllib.request
+from collections import Counter
 from itertools import combinations
 
 import balatro_bot as bb   # ядро: Card, State, choose_action, greedy
@@ -243,40 +244,69 @@ def pick_mouth_type_live(gs):
     s = _state_from_gs(gs)
     return bb.pick_mouth_type(s)
 
+def _area_cards(area):
+    """Область gamestate (dict/None) -> список карт."""
+    c = (area or {}).get('cards')
+    if isinstance(c, dict):
+        c = [c[k] for k in sorted(c, key=lambda x: int(x))]
+    return c or []
+
 def use_consumables(gs):
     """Активировать консьюмаблы: ВСЕ планеты (без use бонусов не дают!)
-    и простые таро по правилам:
+    и простые таро/спектральные по правилам:
       c_hermit   — удвоить деньги (макс $20): активировать ВСЕГДА (выгодно всегда)
       c_joker    — +1 слот джокера навсегда: берём когда денег хватает (>= $14)
       c_high_priestess — 2 случайные планеты: только если есть слот консьюмбла
-    Остальные таро требуют целей/контекста — пропускаем (v2)."""
+    v15.0 (эксперимент по модифицирующим картам, зонды 1-4 09.12):
+      c_black_hole — ВСЕГДА (+1 уровень всем рукам; работает и в SHOP, и в раунде)
+      c_soul/c_judgement — если есть свободный слот джокера
+      c_emperor — 2 случайных таро, если есть свободный слот консьюмбла
+      c_wheel_of_fortune — если есть джокер (1/4 шанс edition)
+      c_fool — копия последней таро/планеты, если есть свободный слот
+    Ошибки больше не обрывают цикл: сбойная карта добавляется в failed и
+    пропускается (иначе одна карта блокировала все остальные).
+    Остальные таро требуют целей руки — см. use_hand_modifiers (v15.0)."""
     used = 0
-    while True:
+    failed = set()
+    while used < 12:
         area = gs.get('consumables') or {}
-        cards = area.get('cards')
-        if isinstance(cards, dict):
-            cards = [cards[k] for k in sorted(cards, key=lambda x: int(x))]
-        cards = cards or []
+        cards = _area_cards(area)
         money = gs.get('money', 0) or 0
         limit = area.get('limit', 2) or 2
-        idx = next((i for i, c in enumerate(cards)
-                    if c.get('key') in sh.PLANET_HANDS), None)
+        jokers = _area_cards(gs.get('jokers'))
+        jlim = (gs.get('jokers') or {}).get('limit', 5) or 5
+        free_cons = len(cards) < limit
+        free_jok = len(jokers) < jlim
+
+        def find(keys):
+            return next((i for i, c in enumerate(cards)
+                         if c.get('key') in keys and c.get('key') not in failed),
+                        None)
+
+        idx = find(sh.PLANET_HANDS)
+        # Hermit выгоден всегда (удвоение, прибавка до $20) — раньше
+        # стояло money < 10 и карта пропадала (баг рана 407)
         if idx is None:
-            # Hermit выгоден всегда (удвоение, прибавка до $20) — раньше
-            # стояло money < 10 и карта пропадала (баг рана 407)
-            idx = next((i for i, c in enumerate(cards)
-                        if c.get('key') == 'c_hermit'), None)
+            idx = find(('c_hermit',))
+        # Temperance (правило юзера 09.12): даёт деньги = суммарная
+        # цена продажи наших джокеров; активация бесплатна — всегда берём
         if idx is None:
-            # Temperance (правило юзера 09.12): даёт деньги = суммарная
-            # цена продажи наших джокеров; активация бесплатна — всегда берём
-            idx = next((i for i, c in enumerate(cards)
-                        if c.get('key') == 'c_temperance'), None)
+            idx = find(('c_temperance',))
         if idx is None and money >= 14:
-            idx = next((i for i, c in enumerate(cards)
-                        if c.get('key') == 'c_joker'), None)
-        if idx is None and len(cards) < limit:
-            idx = next((i for i, c in enumerate(cards)
-                        if c.get('key') == 'c_high_priestess'), None)
+            idx = find(('c_joker',))
+        if idx is None and free_cons:
+            idx = find(('c_high_priestess',))
+        # ---- v15.0: безцелые модификаторы ----
+        if idx is None:
+            idx = find(('c_black_hole',))       # +1 ур. всем рукам, всегда
+        if idx is None and free_jok:
+            idx = find(('c_soul', 'c_judgement'))  # легендарный/случайный джокер
+        if idx is None and free_cons:
+            idx = find(('c_emperor',))          # 2 случайных таро
+        if idx is None and jokers:
+            idx = find(('c_wheel_of_fortune',)) # 1/4 edition случайному джокеру
+        if idx is None and free_cons:
+            idx = find(('c_fool',))             # копия последней таро/планеты
         if idx is None:
             return used, gs
         key = cards[idx].get('key')
@@ -291,8 +321,145 @@ def use_consumables(gs):
             except (RuntimeError, TimeoutError, OSError):
                 pass
         except RuntimeError as e:
-            log(f"[консьюмабл] не удалось активировать {key}: {e}")
-            return used, gs
+            log(f"[консьюмабл] не удалось активировать {key}: {e} — пропускаю")
+            failed.add(key)
+        except (TimeoutError, OSError):
+            log(f"[консьюмабл] {key}: таймаут — ресинхронизируюсь")
+            try:
+                gs = call('gamestate')
+            except (RuntimeError, TimeoutError, OSError):
+                pass
+            failed.add(key)
+    return used, gs
+
+# ---------------- v15.0: модификаторы руки в начале блайнда ----------------
+# Зонды 09.12 (_exp_probe*.py) подтвердили:
+#  * таро-энхансменты и «ручные» spectral (Sigil/Ouija/Immolate/Familiar/Grim/
+#    Incantation) работают ТОЛЬКО в SELECTING_HAND (нужна рука);
+#  * use принимает targets: 0-based индексы карт руки;
+#  * Immolate: $20 и сжигает 5 КАРТ РУКИ без пополнения (рука 7->2!);
+#  * Familiar/Grim/Incantation: жгут 1 карту, кладут 2-4 УЛУЧШЕННЫХ (рука РASTЁТ,
+#    лимит 8 можно превысить — cryptid показал 10);
+#  * Black Hole/Ankh/Ectoplasm/Soul работают и в SHOP (безцелые).
+
+SUIT_TAROT = {'c_star': 'D', 'c_moon': 'C', 'c_sun': 'H', 'c_world': 'S'}
+
+def plan_hand_modifiers(gs):
+    """Чистая функция: план модификаторов руки для начала блайнда.
+    Возвращает [(key, targets|None, note), ...]; targets — индексы карт руки.
+    Тестируема без API (юнит-тесты _test_modcards.py)."""
+    cons = {c.get('key') for c in _area_cards(gs.get('consumables'))}
+    hand = _area_cards(gs.get('hand'))
+    keys = [c.get('key') for c in hand]
+    plan = []
+    if not keys:
+        return plan
+    suits = Counter(k.split('_')[0] for k in keys)
+    ranks = Counter(k.split('_', 1)[1] for k in keys)
+    max_suit, max_suit_n = suits.most_common(1)[0]
+    max_rank, max_rank_n = ranks.most_common(1)[0]
+    has_pair = max_rank_n >= 2
+    money = gs.get('money', 0) or 0
+
+    # 1) spectral с чистой выгодой: жгут 1 карту, кладут улучшенные (рука растёт)
+    for k, note in (('c_familiar', 'жечь 1 + 3 улучшенных face'),
+                    ('c_grim', 'жечь 1 + 2 улучшенных туза'),
+                    ('c_incantation', 'жечь 1 + 4 улучшенных числовых')):
+        if k in cons:
+            plan.append((k, None, note))
+
+    # 2) Sigil: вся рука в одну масть — база флеша. Берём когда своей flush-
+    #    базы нет (макс масть < 4) и руки в принципе слабой (нет пары),
+    #    чтобы не ломать готовые комбинации.
+    if 'c_sigil' in cons and (max_suit_n >= 5 or (max_suit_n < 4 and not has_pair)):
+        plan.append(('c_sigil', None,
+                     f'вся рука -> 1 масть (лучш. {max_suit} x{max_suit_n})'))
+
+    # 3) Ouija: вся рука в один ранг — база квинт-флеш/пятёрка. Только когда
+    #    уже есть 4+ одинаковых рангов (иначе портим руку).
+    if 'c_ouija' in cons and max_rank_n >= 4:
+        plan.append(('c_ouija', None, f'вся рука -> ранг {max_rank}'))
+
+    sigil_planned = any(k == 'c_sigil' for k, _, _ in plan)
+
+    # 4) Истончение колоды когда руки нет (нет пары): Immolate даёт $20,
+    #    Hanged Man просто жжёт 2 младшие карты. Взаимоисключающие — одно.
+    if not has_pair and len(keys) >= 6:
+        if money < 12 and 'c_immolate' in cons:
+            plan.append(('c_immolate', None, 'нет пары: $20 + сжечь 5 карт'))
+        elif 'c_hanged_man' in cons:
+            order = sorted(range(len(keys)),
+                           key=lambda i: RANK_MAP.get(keys[i].split('_', 1)[1], 0))
+            plan.append(('c_hanged_man', order[:2], 'нет пары: сжечь 2 младших'))
+
+    # 5) Масть-таро: добить доминантную масть до гарантированного флеша
+    #    (нужно >= 3 карт этой масти; конвертим 3 чужих). Sigil уже всё
+    #    конвертил — пропускаем.
+    if not sigil_planned and max_suit_n >= 3:
+        for k, suit in SUIT_TAROT.items():
+            if k in cons:
+                tg = [i for i, kk in enumerate(keys) if kk.split('_')[0] != suit][:3]
+                if len(tg) == 3:
+                    plan.append((k, tg, f'3 карты -> {suit} (флеш {max_suit_n}+3)'))
+                break
+
+    # 6) Lovers: wild на сильнейшую карту доминантной масти
+    if 'c_lovers' in cons and not sigil_planned:
+        cands = [i for i, kk in enumerate(keys) if kk.split('_')[0] == max_suit]
+        if cands:
+            best = max(cands, key=lambda i: RANK_MAP.get(keys[i].split('_', 1)[1], 0))
+            plan.append(('c_lovers', [best], f'wild на {keys[best]}'))
+    return plan
+
+def use_hand_modifiers(gs):
+    """Выполнить план в начале блайнда (SELECTING_HAND). Целевые шаги
+    пропускаются, если рука изменилась с момента планирования (индексы
+    устарели), кроме Hanged Man — его цели пересчитываются на месте."""
+    try:
+        plan = plan_hand_modifiers(gs)
+    except Exception as e:
+        log(f"[модификатор] сбой плана: {e}")
+        return gs
+    n_plan = len(_area_cards(gs.get('hand')))
+    for key, targets, note in plan:
+        cons = _area_cards(gs.get('consumables'))
+        idx = next((i for i, c in enumerate(cons) if c.get('key') == key), None)
+        if idx is None:
+            continue
+        hand_now = _area_cards(gs.get('hand'))
+        if key == 'c_hanged_man':
+            keys_now = [c.get('key') for c in hand_now]
+            order = sorted(range(len(keys_now)),
+                           key=lambda i: RANK_MAP.get(keys_now[i].split('_', 1)[1], 0))
+            targets = order[:2]
+        elif targets is not None:
+            if len(hand_now) != n_plan:
+                log(f"[модификатор] {key}: рука изменилась ({n_plan}->"
+                    f"{len(hand_now)}) — цели устарели, пропускаю")
+                continue
+            n = len(hand_now)
+            targets = [t for t in targets if 0 <= t < n]
+            if not targets:
+                continue
+        try:
+            params = {'consumable': idx}
+            if targets is not None:
+                params['cards'] = targets
+            hand_b = ' '.join(c.get('key', '?') for c in hand_now)
+            gs = call('use', params)
+            hand_a = ' '.join(c.get('key', '?') for c in _area_cards(gs.get('hand')))
+            log(f"[модификатор] {key}: {note}"
+                + (f" | цели {targets}" if targets else "")
+                + f" | рука: [{hand_b}] -> [{hand_a}]")
+        except RuntimeError as e:
+            log(f"[модификатор] {key}: не удалось ({e})")
+        except (TimeoutError, OSError):
+            log(f"[модификатор] {key}: таймаут — ресинхронизируюсь")
+            try:
+                gs = call('gamestate')
+            except (RuntimeError, TimeoutError, OSError):
+                pass
+    return gs
 
 def main(seed=None, max_ante=5):
     mem = load_memory()
@@ -415,6 +582,9 @@ def main(seed=None, max_ante=5):
                 pending_hand_log = False
                 hand_keys = ' '.join(c['key'] for c in gs['hand']['cards'])
                 log(f"Исходная рука блайнда: {hand_keys}")
+                # v15.0: модификаторы колоды в начале блайнда — spectral/таро,
+                # действующие на руку (Sigil, Immolate, Familiar, Lovers и т.д.)
+                gs = use_hand_modifiers(gs)
             need = target - rnd['chips']
             # The Mouth: в начале раунда один раз выбираем тип-коммит (правило
             # юзера 09.12); дальше MCTS предлагает только игры этого типа
