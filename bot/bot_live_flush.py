@@ -499,11 +499,20 @@ def reorder_for_first_card(gs, idxs):
 FLUSH_SIGIL_SHARE = 0.35   # правило юзера 10.12: см. plan_hand_modifiers
 
 def deck_suit_share(gs):
-    """(масть-доминанта, её доля в колоде) по ВИДИМЫМ картам; фолбэк на руку.
-    Доля считается от числа распознанных карт источника."""
-    src = _area_cards(gs.get('deck')) or _area_cards(gs.get('hand'))
-    suits = Counter(k.split('_')[0] for k in
-                    (c.get('key') for c in src) if k and '_' in k)
+    """(масть-доминанта, её доля) по остатку КОЛОДЫ из API.
+    Источник: gs['cards'] (реальный остаток — как в _state_from_gs), затем
+    gs['deck'], затем рука. Элементы могут быть dict с 'key' ИЛИ строками
+    'MAST_RANK' (раны 911-915: 'str' object has no attribute 'get' ронял
+    ВЕСЬ план модификаторов — обрабатываем оба формата)."""
+    src = (_area_cards(gs.get('cards'))
+           or _area_cards(gs.get('deck'))
+           or _area_cards(gs.get('hand')))
+    suits = Counter()
+    for c in src:
+        k = c.get('key') if isinstance(c, dict) else c
+        k = str(k or '')
+        if '_' in k:
+            suits[k.split('_')[0]] += 1
     if not suits:
         return None, 0.0
     s, n = suits.most_common(1)[0]

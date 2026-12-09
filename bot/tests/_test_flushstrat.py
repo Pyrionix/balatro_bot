@@ -86,6 +86,19 @@ _, share = blf.deck_suit_share(mk([], deck=['C_2', 'C_5', 'C_9',
                                             'H_3', 'D_4', 'S_7', 'H_K', 'D_A']))
 check('доля треф 3/8', abs(share - 3 / 8) < 1e-9)
 
+# 7c) РЕАЛЬНЫЙ формат API: остаток колоды — area с cards-строками 'M_R'
+# (баг ранов 911-915: строки вместо dict роняли ВЕСЬ план модификаторов)
+g = {'money': 10,
+     'consumables': {'limit': 2, 'cards': [{'key': 'c_sigil'}]},
+     'hand': {'limit': 8, 'cards': [{'key': k} for k in ('H_2', 'D_3')]},
+     'cards': {'cards': ['C_2', 'C_5', 'H_3', 'D_4', 'S_7',
+                         'S_9', 'H_K', 'D_A']}}
+s_, sh_ = blf.deck_suit_share(g)
+check('строковая колода: трефы 2/8', s_ == 'C' and abs(sh_ - 2 / 8) < 1e-9)
+plan = blf.plan_hand_modifiers(g)
+check('план не падает на строковой колоде',
+      any(k == 'c_sigil' for k, _, _ in plan))
+
 # 8) ouija никогда
 plan = blf.plan_hand_modifiers(mk(['H_5', 'D_5', 'C_5', 'S_5', 'H_9', 'D_J'],
                                   cons=['c_ouija']))
