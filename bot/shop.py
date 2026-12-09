@@ -526,6 +526,21 @@ def pack_buy_plan(gs, buffoons_bought=0):
             if key.startswith('p_arcana') and money - price >= REROLL_KEEP:
                 return {'idx': pos, 'key': key, 'price': price,
                         'why': 'Arcana-пак: годные таро (слот/планеты/деньги)'}
+    else:
+        # v14.1 (серии 511-517: три смерти с недобором при уровнях рук
+        # 1-2 — планет не хватало, т.к. Celestial-пак только фаза 2, а
+        # фаза 2 в начале рана не наступает после Buffoon/Arcana): под
+        # угрозой блайнда Celestial берём как боевой джокер — планета
+        # поднимает уровень топ-руки, это прямое усиление боя.
+        thr_owned = threat(gs, [c.get('key') for c in owned])
+        if thr_owned:
+            for pos, c in enumerate(cards):
+                key = c.get('key', '')
+                price = ((c.get('cost') or {}).get('buy')) or 0
+                if key.startswith('p_celestial') and money - price >= RESERVE:
+                    return {'idx': pos, 'key': key, 'price': price,
+                            'why': 'Celestial-пак: угроза блайнда — '
+                                   'планета для уровня топ-руки'}
     return None
 
 def pick_from_pack(gs):
