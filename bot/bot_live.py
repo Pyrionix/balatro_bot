@@ -428,7 +428,16 @@ def main(seed=None, max_ante=5):
                     eye_played.add(bb.classify(played)[0])
                 except Exception:
                     pass
-            gs = call(kind, {'cards': idxs})
+            try:
+                gs = call(kind, {'cards': idxs})
+            except (TimeoutError, OSError) as e:
+                # v14.2 (ран 531: таймаут API на play убил глубокий ран):
+                # таймаут НЕ означает, что сервер не выполнил действие —
+                # НЕ повторяем play/discard (риск двойного хода), а просто
+                # перезабираем состояние и продолжаем цикл по факту.
+                log(f"[таймаут] {kind} не подтверждён ({e}) — "
+                    'перечитываю состояние')
+                gs = call('gamestate')
             # рука после хода (правило юзера 09.12): видно, что пришло на добор
             try:
                 nh = ' '.join(c['key'] for c in _area_cards(gs.get('hand')))
