@@ -4,7 +4,8 @@
 Факты из исходников мода (gamestate.lua extract_card_modifier): API отдаёт
 card['modifier'] = {enhancement: BONUS/MULT/WILD/GLASS/STEEL/STONE/GOLD/LUCKY,
 edition: FOIL/HOLO/POLYCHROME, ...}. Улучшения персистентны до конца рана и
-меняют КОЛОДУ — бот обязан их учитывать (правило юзера 10.12)."""
+меняют КОЛОДУ — бот обязан их учитывать (правило юзера 10.12).
+WILD = ЛЮБАЯ МАСТЬ, ранг фиксирован (правка юзера 10.12)."""
 import sys
 sys.path.insert(0, '.')
 import balatro_bot as bb
@@ -67,29 +68,35 @@ stone_flush = [C(13, '♥', enh='stone'), C(5, '♥'), C(7, '♥'), C(9, '♥'),
 name, idxs = bb.classify(stone_flush)
 check('stone ломает флеш: %s = High Card' % name, name == 'High Card')
 
-# ---------- 3) wild: любая масть/ранг ----------
-check('wild+5 = Pair', bb.classify([C(5, '♠', enh='wild'), C(5, '♥')])[0] == 'Pair')
-check('wild+KKK = Four of a Kind',
+# ---------- 3) wild: ЛЮБАЯ МАСТЬ, ранг фиксирован (правка юзера 10.12) ----------
+check('wild 5♥ + 5♠ = Pair (ранг совпал сам)',
+      bb.classify([C(5, '♠', enh='wild'), C(5, '♥')])[0] == 'Pair')
+check('wild 5♠ + 9♥ НЕ пара (ранг не гнётся)',
+      bb.classify([C(5, '♠', enh='wild'), C(9, '♥')])[0] == 'High Card')
+check('wild K + KKK = Four of a Kind',
       bb.classify([C(13, '♠', enh='wild'), C(13, '♥'), C(13, '♦'),
                    C(13, '♣')])[0] == 'Four of a Kind')
-check('wild+22 33 = Full House',
+check('wild 2 + 22 33 = Full House',
       bb.classify([C(2, '♠', enh='wild'), C(2, '♥'), C(2, '♦'),
                    C(3, '♣'), C(3, '♥')])[0] == 'Full House')
-check('4♥ + wild = Flush',
-      bb.classify([C(5, '♥', enh='wild'), C(7, '♥'), C(9, '♥'),
+check('4♥ + wild 5♠ = Flush (любая масть)',
+      bb.classify([C(5, '♠', enh='wild'), C(7, '♥'), C(9, '♥'),
                    C(2, '♥'), C(13, '♥')])[0] == 'Flush')
-check('2,3,4,6 + wild = Straight',
-      bb.classify([C(2, '♠'), C(3, '♥'), C(4, '♦'), C(6, '♣'),
-                   C(9, '♠', enh='wild')])[0] == 'Straight')
-check('J,Q,K,A + wild = Straight (wild=10)',
+check('2♥,3♥,4♥,6♥ + wild 5♠ = Straight Flush (wild и масть, и ранг 5)',
+      bb.classify([C(2, '♥'), C(3, '♥'), C(4, '♥'), C(6, '♥'),
+                   C(5, '♠', enh='wild')])[0] == 'Straight Flush')
+check('J,Q,K,A + wild 10♠ = Straight (wild=10)',
       bb.classify([C(11, '♠'), C(12, '♥'), C(13, '♦'), C(14, '♣'),
-                   C(9, '♠', enh='wild')])[0] == 'Straight')
-check('2,3,5,7 + wild НЕ стрит (2 пропуска)',
+                   C(10, '♠', enh='wild')])[0] == 'Straight')
+check('2,3,5,7 + wild 9♠ НЕ стрит (wild не заполняет ранги)',
       bb.classify([C(2, '♠'), C(3, '♥'), C(5, '♦'), C(7, '♣'),
                    C(9, '♠', enh='wild')])[0] != 'Straight')
-check('wild+2 разных ранга не флеш, а Pair (масть wild не «додорисовывает» флеш из 2Suit)',
+check('wild 5♥ + 3 разных масти = High Card (1 wild не покрывает 2 лишних масти)',
       bb.classify([C(5, '♥', enh='wild'), C(7, '♥'), C(9, '♦'),
-                   C(2, '♠'), C(13, '♣')])[0] == 'Pair')
+                   C(2, '♠'), C(13, '♣')])[0] == 'High Card')
+check('wild 5♥ + 2 лишних масти = Pair (масть закрыта, ранг совпал)',
+      bb.classify([C(5, '♥', enh='wild'), C(7, '♥'), C(9, '♦'),
+                   C(13, '♣'), C(5, '♠')])[0] == 'Pair')
 
 # wild в计分: wild-карта всегда计分
 name, idxs = bb.classify([C(5, '♠', enh='wild'), C(5, '♥'), C(9, '♦')])
@@ -119,4 +126,4 @@ print()
 if fails:
     print('ПРОВАЛ:', fails)
     sys.exit(1)
-print('OK: все enhancer-тесты зелёные (%s проверок)' % (33 - len(fails)))
+print('OK: все enhancer-тесты зелёные')

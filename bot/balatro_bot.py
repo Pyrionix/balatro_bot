@@ -66,7 +66,7 @@ def classify(cards):
     """Определить покерную руку из 5 карт -> (название, [индексы计分 карт]).
 
     v15.3 — enhancers (персистентны до конца рана, модифицируют КОЛОДУ):
-    wild = любая ранг/масть (перебираем ранги wild-карты, берём лучшую руку);
+    wild = ЛЮБАЯ МАСТЬ (ранг фиксирован; правка юзера 10.12);
     stone = без ранга и масти, +50 фишек, всегда计分.
     """
     n = len(cards)
@@ -96,9 +96,6 @@ def classify(cards):
         return 'High Card', [cards.index(max(cards, key=lambda c: c.rank))]
 
     # --- enhancer-путь ---
-    HAND_ORDER = ['High Card', 'Pair', 'Two Pair', 'Three of a Kind',
-                  'Full House', 'Four of a Kind', 'Straight Flush',
-                  'Five of a Kind']
     def rank_name(counts):
         c = sorted(counts, reverse=True) + [0] * 5
         if c[0] == 5: return 'Five of a Kind'
@@ -109,40 +106,22 @@ def classify(cards):
         if c[0] == 2: return 'Pair'
         return 'High Card'
 
-    base_ranks = Counter(cards[i].rank for i in plain)
+    base_ranks = Counter(cards[i].rank for i in plain + wilds)
     uniq = sorted(base_ranks)
-    # флеш: у stone нет масти; каждая wild закрывает по «лишней» масти
+    # флеш: у stone нет масти; WILD = ЛЮБАЯ МАСТЬ (правка юзера 10.12) —
+    # каждая wild закрывает по одной «лишней» масти
     suits = {cards[i].suit for i in plain}
     flush = (n == 5 and not stones
              and (len(suits) <= 1 or w >= len(suits) - 1))
-    # стрит: wild заполняют пропуски (диапазон <= 4, пропусков <= wild);
+    # стрит: ранговая — wild НЕ заполняет ранги (её ранг фиксирован);
     # A может быть младшим; stone ранга не имеют
-    straight = False
-    if n == 5 and not stones:
-        if len(uniq) == 5 and not wilds:
-            straight = (uniq[4] - uniq[0] == 4 or uniq == [2, 3, 4, 5, 14])
-        elif wilds and len(uniq) >= 3:
-            for u in (uniq, [1 if r == 14 else r for r in uniq]):
-                if u and max(u) - min(u) <= 4 and \
-                        (max(u) - min(u) + 1 - len(u)) <= w:
-                    straight = True
-                    break
+    straight = (n == 5 and not stones and len(uniq) == 5 and
+                (uniq[4] - uniq[0] == 4 or uniq == [2, 3, 4, 5, 14]))
 
-    # ранговая часть: wild-карты пробуем «выдать» за каждый ранг (лучшая рука)
-    def with_wild(r):
-        cnt = dict(base_ranks)
-        if r is None:
-            return {0: w} if w else {}   # только wild (или вообще без рангов)
-        cnt[r] = cnt.get(r, 0) + w
-        return cnt
-    cands = uniq if uniq else [None]
-    best = None
-    for r in cands:
-        nm = rank_name(with_wild(r).values())
-        key = (HAND_ORDER.index(nm), r if r is not None else -1)
-        if best is None or key > best[0]:
-            best = (key, nm, r)
-    _, name, brank = best
+    # ранговая рука — напрямую по счётчикам (wild считается по своему рангу)
+    cnt = dict(base_ranks)
+    name = rank_name(cnt.values())
+    brank = max(cnt, key=lambda r: (cnt[r], -r)) if cnt else None
 
     if straight and flush:
         name, scoring = 'Straight Flush', list(range(n))
@@ -152,7 +131,6 @@ def classify(cards):
         name, scoring = 'Straight', list(range(n))
     elif name in ('Pair', 'Two Pair', 'Three of a Kind', 'Full House',
                   'Four of a Kind', 'Five of a Kind'):
-        cnt = with_wild(brank)
         if name == 'Two Pair':
             used = sorted([r for r, v in cnt.items() if v >= 2],
                           reverse=True)[:2]
@@ -163,11 +141,12 @@ def classify(cards):
         else:
             used = [brank] if brank is not None else []
         used_set = set(used)
-        scoring = (wilds + stones
-                   + [i for i in plain if cards[i].rank in used_set])
+        scoring = (stones
+                   + [i for i in plain + wilds if cards[i].rank in used_set])
     else:                                # High Card (стрит/флеш не было)
-        hi = max(plain, key=lambda i: cards[i].rank) if plain else None
-        scoring = stones + wilds + ([hi] if hi is not None else [])
+        hi = max(plain + wilds, key=lambda i: cards[i].rank) \
+            if (plain or wilds) else None
+        scoring = stones + ([hi] if hi is not None else [])
     return name, scoring
 
 # ================= 2. Жокеры (расширяемый реестр) =================
