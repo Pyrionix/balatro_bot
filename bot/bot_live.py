@@ -1,0 +1,708 @@
+# -*- coding: utf-8 -*-
+"""
+Живой бот Balatro поверх API balatrobot (http://127.0.0.1:12346).
+
+Адаптер: gamestate (JSON из игры) -> наш движок очков -> действие -> API.
+Стратегия v1: greedy (лучший из C(n,5) ходов) + сброс мусора при недоборе.
+Полный MCTS-поиск подключим вторым шагом.
+"""
+import json, os, sys, time, urllib.request
+from itertools import combinations
+
+import balatro_bot as bb   # ядро: Card, State, choose_action, greedy
+import shop as sh          # магазин: оценка джокеров и политика покупок
+
+MEMORY_FILE = os.path.normpath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'bot_memory.json'))
+
+# ---- Память между ранами: результаты прошлых запусков influencing будущих ----
+
+def load_memory():
+    try:
+        with open(MEMORY_FILE, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {'runs': []}
+
+def save_memory(mem):
+    with open(MEMORY_FILE, 'w', encoding='utf-8') as f:
+        json.dump(mem, f, ensure_ascii=False, indent=1)
+
+def adapt_params(mem):
+    """Параметры текущего ранга на основе результатов предыдущих."""
+    runs = mem['runs'][-5:]                       # смотрим последние 5 ранов
+    boss_losses = sum(1 for r in runs
+                      if r.get('blinds', {}).get('boss') == 'loss')
+    iters = 800 + 200 * boss_losses               # боссы не даются -> глубже поиск
+    iters = min(iters, 1600)
+    bb.EFFICIENCY_BONUS = min(0.10 + 0.02 * boss_losses, 0.20)
+    return iters, boss_losses, len(runs)
+
+API = 'http://127.0.0.1:12346'
+RANK_MAP = {**{str(r): r for r in range(2, 10)}, 'T': 10, 'J': 11, 'Q': 12, 'K': 13, 'A': 14}
+# известные жокеры -> эффекты (ключ игры -> функция +chips/+mult по suit-счётчикам)
+JOKER_EFFECTS = {
+    'j_joker':         (0, 4),
+    'j_greedy_joker':  ('D', 3),   # +3 mult за ♦
+    'j_lusty_joker':   ('H', 3),
+    'j_jolly':         None,       # +8 mult за пару — пока не смоделирован
+    'j_zany':          None,       # +12 mult за тройку — пока не смоделирован
+}
+
+_id = 0
+def call(method, params=None):
+    global _id; _id += 1
+    body = json.dumps({'jsonrpc': '2.0', 'method': method,
+                       'params': params or {}, 'id': _id}).encode()
+    req = urllib.request.Request(API, body, {'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        resp = json.loads(r.read())
+    if 'error' in resp:
+        raise RuntimeError(f"{method}: {resp['error']}")
+    return resp['result']
+
+def parse_card(key):
+    """'S_K' -> (rank:int, suit:str)"""
+    suit, rank = key.split('_')
+    return RANK_MAP[rank], suit
+
+def card_chips(rank):
+    return 11 if rank == 14 else min(rank, 10)
+
+def classify(ranks, suits):
+    """Как в balatro_bot, но по кортежам (rank, suit)."""
+    from collections import Counter
+    n = len(ranks)
+    rc = Counter(ranks); counts = sorted(rc.values(), reverse=True)
+    flush = len(set(suits)) == 1
+    uniq = sorted(rc)
+    straight = n == 5 and len(set(uniq)) == 5 and (
+        uniq[4] - uniq[0] == 4 or uniq == [2, 3, 4, 5, 14])
+    if counts[0] == 5: return 'Five of a Kind', list(range(n))
+    if straight and flush: return 'Straight Flush', list(range(n))
+    if counts[0] == 4: return 'Four of a Kind', [i for i, r in enumerate(ranks) if rc[r] == 4]
+    if counts[0] == 3 and counts[1] == 2: return 'Full House', list(range(n))
+    if flush: return 'Flush', list(range(n))
+    if straight: return 'Straight', list(range(n))
+    if counts[0] == 3: return 'Three of a Kind', [i for i, r in enumerate(ranks) if rc[r] == 3]
+    if counts[0] == 2 and counts[1] == 2: return 'Two Pair', [i for i, r in enumerate(ranks) if rc[r] == 2]
+    if counts[0] == 2: return 'Pair', [i for i, r in enumerate(ranks) if rc[r] == 2]
+    best = max(range(n), key=lambda i: ranks[i])
+    return 'High Card', [best]
+
+def score(hand, idxs, levels, joker_keys):
+    """Оценка по РЕАЛЬНЫМ уровням рук из игры + упрощённые жокеры."""
+    cards = [hand[i] for i in idxs]
+    name, scoring = classify([c[0] for c in cards], [c[1] for c in cards])
+    lvl = levels.get(name, {'chips': 5, 'mult': 1})
+    chips = lvl['chips'] + sum(card_chips(cards[i][0]) for i in scoring)
+    mult = lvl['mult']
+    suits = [cards[i][1] for i in scoring]
+    for jk in joker_keys:
+        eff = JOKER_EFFECTS.get(jk)
+        if not eff: continue
+        dc, dm = eff
+        if dm and dc:                       # suit-joker
+            mult += dm * suits.count(dc)
+        else:
+            mult += dm
+    return chips * mult, name
+
+def best_play(state):
+    hand = [(parse_card(c['key'])) for c in state['hand']['cards']]
+    levels = {k: {'chips': v['chips'], 'mult': v['mult']} for k, v in state['hands'].items()}
+    jokers = [c['key'] for c in state.get('jokers', {}).get('cards', [])]
+    plays = [(score(hand, list(c), levels, jokers)[0], list(c))
+             for c in combinations(range(len(hand)), min(5, len(hand)))]
+    pts, idxs = max(plays)
+    return pts, idxs, hand
+
+def log(msg): print(msg, flush=True)
+
+# ---- мост к ядру balatro_bot для MCTS ----
+SUIT_MAP = {'S': '♠', 'H': '♥', 'D': '♦', 'C': '♣'}
+JOKER_MAP = {'j_joker': 'Joker', 'j_greedy_joker': 'Greedy Joker',
+             'j_lusty_joker': 'Lusty Joker', 'j_wrathful_joker': 'Wrathful Joker',
+             'j_gluttenous_joker': 'Gluttonous Joker',   # опечатка игры
+             'j_jolly': 'Jolly Joker', 'j_zany': 'Zany Joker',
+             'j_mad': 'Mad Joker', 'j_crazy': 'Crazy Joker',
+             'j_droll': 'Droll Joker', 'j_sly': 'Sly Joker',
+             'j_wily': 'Wily Joker', 'j_clever': 'Clever Joker',
+             'j_devious': 'Devious Joker', 'j_crafty': 'Crafty Joker',
+             'j_mystic_summit': 'Mystic Summit', 'j_gros_michel': 'Gros Michel',
+             'j_popcorn': 'Popcorn', 'j_ice_cream': 'Ice Cream',
+             'j_smiley': 'Smiley', 'j_scary_face': 'Scary Face',
+             'j_fibonacci': 'Fibonacci', 'j_walkie_talkie': 'Walkie Talkie',
+             'j_arrowhead': 'Arrowhead', 'j_onyx_agate': 'Onyx Agate',
+             'j_scholar': 'Scholar', 'j_even_steven': 'Even Steven',
+             'j_odd_todd': 'Odd Todd', 'j_banner': 'Banner',
+             'j_blue_joker': 'Blue Joker', 'j_duo': 'The Duo',
+             'j_trio': 'The Trio', 'j_family': 'The Family',
+             'j_order': 'The Order', 'j_tribe': 'The Tribe',
+             'j_blackboard': 'Blackboard', 'j_seeing_double': 'Seeing Double',
+             'j_triboulet': 'Triboulet', 'j_photograph': 'Photograph',
+             'j_acrobat': 'Acrobat', 'j_cavendish': 'Cavendish',
+             'j_misprint': 'Misprint'}
+
+def _area_cards(area):
+    """Список карточек из area (dict или list) — универсально для hand/deck."""
+    if not area:
+        return []
+    cards = area.get('cards')
+    if isinstance(cards, dict):
+        return list(cards.values())
+    return list(cards or [])
+
+# дебафф-масти боссов: текст эффекта локализации -> символ масти
+_DEBUFF_SUITS = (('heart', '♥'), ('diamond', '♦'), ('club', '♣'), ('spade', '♠'))
+
+def parse_boss_debuff(effect):
+    """Правило юзера 09.12: из текста эффекта босса достаём дебафнутые масти.
+    'Diamond cards are debuffed' -> {'♦'}. Неизвестный эффект -> пустое
+    множество (поведение как раньше)."""
+    t = (effect or '').lower()
+    return frozenset(su for word, su in _DEBUFF_SUITS if word in t)
+
+def mcts_action(gs, need, iterations=800, boss_suits=frozenset(),
+                no_repeat=False, played_types=frozenset()):
+    """Собрать локальное состояние из gamestate и вернуть решение MCTS."""
+    hand = [bb.Card(r, SUIT_MAP[s]) for r, s in
+            (parse_card(c['key']) for c in _area_cards(gs.get('hand')))]
+    # Реальный остаток колоды из API (поле `cards` = G.deck). Если игра его
+    # отдала — используем как есть (точный порядок тасовки, роллауты честные);
+    # иначе — запасной синтетический остаток.
+    real = _area_cards(gs.get('cards'))
+    if real:
+        if not getattr(mcts_action, '_deck_logged', False):
+            mcts_action._deck_logged = True
+            log(f"[колода] использую РЕАЛЬНЫЙ остаток из API: {len(real)} карт")
+        deck = [bb.Card(r, SUIT_MAP[s]) for r, s in
+                (parse_card(c['key']) for c in real)]
+    else:
+        if not getattr(mcts_action, '_deck_logged', False):
+            mcts_action._deck_logged = True
+            log('[колода] WARNING: API не отдал остаток — синтетическая колода')
+        in_hand = {(c.rank, c.suit) for c in hand}
+        deck = [bb.Card(r, su) for su in '♠♥♦♣' for r in range(2, 15)
+                if (r, su) not in in_hand]
+        import random as _r
+        _r.Random(0).shuffle(deck)
+    s = bb.State.__new__(bb.State)
+    s.deck, s.hand = deck, hand
+    s.target = need
+    s.hands_left = gs['round']['hands_left']
+    s.discards_left = gs['round']['discards_left']
+    s.discards_total = gs['round'].get('discards_total', 3)   # для бонуса за сбросы
+    s.jokers = [JOKER_MAP[c['key']] for c in gs.get('jokers', {}).get('cards', [])
+                if c['key'] in JOKER_MAP]
+    # УРОВНИ рук из run info: планета качает руку — MCTS обязан это учитывать
+    # (Jupiter Lv5 = флеш сильнее фулл-хауса на базовом уровне!)
+    s.levels = {name: (h or {}).get('level', 1)
+                for name, h in (gs.get('hands') or {}).items()}
+    s.score = 0
+    s.boss_suits = boss_suits        # дебафнутые масти босса (правило 09.12)
+    s.no_repeat = no_repeat          # The Eye: типы рук не повторять (09.12)
+    s.played_types = played_types    # уже сыгранные типы этого раунда
+    act, _ = bb.choose_action(s, iterations=iterations, depth_limit=2, value=True)
+    return act
+
+def use_consumables(gs):
+    """Активировать консьюмаблы: ВСЕ планеты (без use бонусов не дают!)
+    и простые таро по правилам:
+      c_hermit   — удвоить деньги (макс $20): активировать ВСЕГДА (выгодно всегда)
+      c_joker    — +1 слот джокера навсегда: берём когда денег хватает (>= $14)
+      c_high_priestess — 2 случайные планеты: только если есть слот консьюмбла
+    Остальные таро требуют целей/контекста — пропускаем (v2)."""
+    used = 0
+    while True:
+        area = gs.get('consumables') or {}
+        cards = area.get('cards')
+        if isinstance(cards, dict):
+            cards = [cards[k] for k in sorted(cards, key=lambda x: int(x))]
+        cards = cards or []
+        money = gs.get('money', 0) or 0
+        limit = area.get('limit', 2) or 2
+        idx = next((i for i, c in enumerate(cards)
+                    if c.get('key') in sh.PLANET_HANDS), None)
+        if idx is None:
+            # Hermit выгоден всегда (удвоение, прибавка до $20) — раньше
+            # стояло money < 10 и карта пропадала (баг рана 407)
+            idx = next((i for i, c in enumerate(cards)
+                        if c.get('key') == 'c_hermit'), None)
+        if idx is None:
+            # Temperance (правило юзера 09.12): даёт деньги = суммарная
+            # цена продажи наших джокеров; активация бесплатна — всегда берём
+            idx = next((i for i, c in enumerate(cards)
+                        if c.get('key') == 'c_temperance'), None)
+        if idx is None and money >= 14:
+            idx = next((i for i, c in enumerate(cards)
+                        if c.get('key') == 'c_joker'), None)
+        if idx is None and len(cards) < limit:
+            idx = next((i for i, c in enumerate(cards)
+                        if c.get('key') == 'c_high_priestess'), None)
+        if idx is None:
+            return used, gs
+        key = cards[idx].get('key')
+        try:
+            gs = call('use', {'consumable': idx})
+            used += 1
+            log(f"[консьюмабл] активирован {key}")
+            try:
+                # свежий стейт: ответ use может отставать (анимация) —
+                # иначе следующий виток попробует использовать ту же карту
+                gs = call('gamestate')
+            except (RuntimeError, TimeoutError, OSError):
+                pass
+        except RuntimeError as e:
+            log(f"[консьюмабл] не удалось активировать {key}: {e}")
+            return used, gs
+
+def main(seed=None, max_ante=5):
+    mem = load_memory()
+    iters, boss_losses, n_prev = adapt_params(mem)
+    log(f"[адаптация] предыдущих ранов: {n_prev}, поражений боссов (посл.5): "
+        f"{boss_losses} -> итераций MCTS: {iters}, "
+        f"EFFICIENCY_BONUS={bb.EFFICIENCY_BONUS:.2f}")
+
+    gs = call('gamestate')
+    if gs['state'] != 'MENU':          # всегда начинаем с чистого листа
+        gs = call('menu')
+    if gs['state'] == 'MENU':
+        params = {'deck': 'RED', 'stake': 'WHITE'}
+        if seed: params['seed'] = seed
+        gs = call('start', params)
+        log("=== НОВЫЙ РАН [MCTS]" + (f", seed {seed}" if seed else "") + " ===")
+    steps = 0
+    target = 300
+    blind_results = {}                 # 'small'/'big'/'boss' -> 'win'/'loss'
+    blind_details = {}                 # Rich-информация по блайндам (датасет)
+    shop_visits = []                   # посещённые магазины (датасет)
+    blind_start = {'hands_left': 4, 'discards_left': 3}
+    current_blind = None
+    blind_ante = None           # анта на МОМЕНТ выбора блайнда (после победы
+                                # над боссом игра сразу двигает ante_num —
+                                # баг рана 405: побеждённый босс записывался
+                                # под следующей антой и терял ключ)
+    death_blind = None        # на каком блайнде умерли (для сводки 'boss')
+    boss_info = None          # диагностика: имя/эффект Текущего босса
+    boss_debuff = frozenset() # дебафнутые масти босса (правило 09.12)
+    eye_active = False        # босс The Eye: типы рук не повторять (09.12)
+    eye_played = set()        # типы рук, сыгранные в раунде The Eye
+    pending_hand_log = False
+    visit_log = []          # решения магазина текущего визита (датасет)
+    shop_rerolls = 0        # реболлов сделано в этом визите
+    shop_bought_run = 0     # джокеров куплено за ВЕСЬ ран (датасет)
+    shop_pack_bought = False  # пак куплен в этом визите (не больше одного)
+    shop_buffoons = 0       # Buffoon-паков куплено за ран (первый — всегда)
+    seed_money = False      # ваучер Seed Money куплен -> порог фазы 2 $55 (юзер)
+    decay_rounds = {}       # key джокера -> сколько раундов «прожил» (decay, юзер 09.12)
+    last_jokers = []        # джокеры прошлого раунда (для диффа в логе)
+    while steps < 250:
+        steps += 1
+        st, rnd = gs['state'], gs['round']
+        if st == 'MENU':
+            gs = call('start', {'deck': 'RED', 'stake': 'WHITE'})
+            log('=== перезапуск ранга из MENU ===')
+            continue
+        if st == 'BLIND_SELECT':
+            # Глубина рана: max_ante-1 анте закрывается и ран останавливается.
+            if gs['ante_num'] >= max_ante + 1:
+                log(f"\n=== ANTE {max_ante - 1} ЗАКРЫТ ✔ | деньги ${gs['money']} ===")
+                break
+            blind = next((gs['blinds'][k] for k in ('small', 'big', 'boss')
+                          if gs['blinds'].get(k, {}).get('status') == 'SELECT'),
+                         gs['blinds'].get('small', {}))
+            target = blind.get('score', target)
+            tag = 'БОСС' if blind.get('type') == 'BOSS' else blind.get('name', '?')
+            if blind.get('type') == 'BOSS':
+                # диагностика: API отдаёт имя босса и его дебафф-эффект
+                boss_info = {'name': blind.get('name') or '?',
+                             'effect': blind.get('effect') or ''}
+                log(f"[босс] имя: {boss_info['name']} | эффект: "
+                    f"{boss_info['effect'] or 'неизвестен'}")
+                if boss_info['name'] not in ('Boss Blind', '?'):
+                    tag = f"БОСС {boss_info['name']}"
+                # правило юзера 09.12: дебафнутую масть сбрасываем приоритетно
+                boss_debuff = parse_boss_debuff(boss_info['effect'])
+                if boss_debuff:
+                    log(f"[босс] дебафф масти: {' '.join(sorted(boss_debuff))}"
+                        f" — карты этой масти вне комбинаций уходят в сброс")
+                # правило юзера 09.12: The Eye — каждый тип руки один раз
+                eff = boss_info['effect'].lower()
+                eye_active = (boss_info['name'] == 'The Eye'
+                              or 'no repeat' in eff)
+                if eye_active:
+                    log('[босс] THE EYE: типы рук не повторяются — MCTS '
+                        'рыбачит на новый тип руки')
+            else:
+                boss_info = None
+                boss_debuff = frozenset()
+                eye_active = False
+            eye_played = set()   # раунд начался — счётчик типов обнулён
+            current_blind = ('boss' if blind.get('type') == 'BOSS'
+                             else blind.get('name', '?').lower())
+            blind_ante = gs['ante_num']     # запоминаем анту ДО select
+            log(f"\n--- Blind: {tag} | цель {target} | ante {gs['ante_num']} ---")
+            gs = call('select')
+            # Еераундовый синк джокеров (правило юзера): Gros Michel может
+            # умереть, Riff-Raff при выборе блайнда СОЗДАЁТ джокера. MCTS/шоп
+            # читают gamestate заново и всегда видят актуальный список, но
+            # изменения фиксируем явно, чтобы планирование было осознанным.
+            jok_now = [c['key'] for c in (gs.get('jokers') or {}).get('cards', [])]
+            gone = [k for k in last_jokers if k not in jok_now]
+            new = [k for k in jok_now if k not in last_jokers]
+            if gone:
+                log(f"[жокеры] ПОТЕРЯН(Ы): {', '.join(gone)}")
+            if new:
+                log(f"[жокеры] ДОБАВЛЕН(Ы): {', '.join(new)}")
+            last_jokers = jok_now
+            pending_hand_log = True    # следующая рука — исходная для блайнда
+            blind_start['hands_left'] = rnd['hands_left']
+            blind_start['discards_left'] = rnd['discards_left']
+        elif st == 'SELECTING_HAND':
+            if pending_hand_log:
+                pending_hand_log = False
+                hand_keys = ' '.join(c['key'] for c in gs['hand']['cards'])
+                log(f"Исходная рука блайнда: {hand_keys}")
+            need = target - rnd['chips']
+            # Работаем только с MCTS (greedy-эвристика убрана из сравнений).
+            kind, idxs = mcts_action(gs, need, iterations=iters,
+                                     boss_suits=boss_debuff,
+                                     no_repeat=eye_active,
+                                     played_types=frozenset(eye_played))
+            cards = [gs['hand']['cards'][i]['key'] for i in idxs]
+            # уровни рук (планеты) — видно по логам, учитывал ли MCTS прокачку
+            lv = {n: (h or {}).get('level', 1)
+                  for n, h in (gs.get('hands') or {}).items()}
+            lv_s = ' '.join(f'{n} lv{v}' for n, v in sorted(lv.items())
+                            if v > 1) or 'уровни 1'
+            log(f"MCTS {kind}: {' '.join(cards)} "
+                f"(нужно ещё {need}, сбросов: {rnd['discards_left']}) "
+                f"[уровни: {lv_s}]")
+            if kind == 'play' and eye_active and len(idxs) == 5:
+                # фиксируем тип руки для The Eye: MCTS не предложит его снова
+                try:
+                    played = [bb.Card(r, SUIT_MAP[s]) for r, s in
+                              (parse_card(k) for k in cards)]
+                    eye_played.add(bb.classify(played)[0])
+                except Exception:
+                    pass
+            gs = call(kind, {'cards': idxs})
+            # рука после хода (правило юзера 09.12): видно, что пришло на добор
+            try:
+                nh = ' '.join(c['key'] for c in _area_cards(gs.get('hand')))
+                log(f"рука после {'игры' if kind == 'play' else 'сброса'}: {nh}")
+            except Exception:
+                pass
+            time.sleep(0.6)     # даём анимации сыграть
+        elif st == 'ROUND_EVAL':
+            hp = gs['round'].get('hands_played', '?')
+            log(f"Раунд взят! Очки: {gs['round']['chips']} | рук потрачено: {hp}")
+            if current_blind:
+                # ключ с антой ВЫБОРА блайнда: после победы над боссом игра
+                # двигает ante_num раньше, чем мы запишем результат (ран 405)
+                bkey = f"a{blind_ante} {current_blind}"
+                blind_results[bkey] = 'win'
+                blind_details[bkey] = {
+                    'target': target, 'score': gs['round']['chips'],
+                    'hands_used': blind_start['hands_left'] - gs['round']['hands_left'],
+                    'discards_used': blind_start['discards_left'] - gs['round']['discards_left'],
+                    'result': 'win',
+                }
+            money_before = gs['money']
+            gs = call('cash_out')
+            cash_key = f"a{blind_ante} {current_blind}"
+            if current_blind and cash_key in blind_details:
+                blind_details[cash_key]['cash'] = gs['money'] - money_before
+        elif st == 'SHOP':
+            items = [f"{c.get('key', '?')} ${((c.get('cost') or {}).get('buy', '?'))}"
+                     for _, c in sh.shop_items(gs)]
+            log(f"Магазин (${gs['money']}): {', '.join(items) or 'пусто'}")
+            # страховка: активировать всё полезное в слотах консьюмаблов
+            # (карта из пака могла доехать в слот после ответа API)
+            use_consumables(gs)
+            # порядок джокеров: аддитивные (+mult/+chips) ДО xmult —
+            # (x+5)*2 > x*2+5 (правило юзера 09.12)
+            jc = (gs.get('jokers') or {}).get('cards') or []
+            if isinstance(jc, dict):
+                jc = [jc[k] for k in sorted(jc, key=lambda x: int(x))]
+            jorder = sh.joker_reorder([c.get('key', '') for c in jc])
+            if jorder is not None:
+                try:
+                    call('rearrange', {'jokers': jorder})
+                    gs = call('gamestate')
+                    log('[порядок] переставил джокеров: '
+                        + ' -> '.join(jc[i].get('key', '?') for i in jorder)
+                        + ' (+mult раньше xmult)')
+                except (RuntimeError, TimeoutError, OSError) as e:
+                    log(f'[порядок] не вышло: {e} — продолжаю как есть')
+            # 1) пак: Buffoon (джокеры) / Celestial (планеты), ≤1 за визит
+            if not shop_pack_bought:
+                pp = sh.pack_buy_plan(gs, buffoons_bought=shop_buffoons)
+                if pp is not None:
+                    log(f"[pack] ПОКУПКА пака #{pp['idx']} {pp['key']} "
+                        f"за ${pp['price']} — {pp['why']}")
+                    money_before = gs.get('money', 0) or 0
+                    try:
+                        gs = call('buy', {'pack': pp['idx']})
+                        gs = call('gamestate')
+                        shop_pack_bought = True
+                        if pp['key'].startswith('p_buffoon'):
+                            shop_buffoons += 1
+                        visit_log.append({'ante': gs['ante_num'],
+                                          'money_after': gs['money'],
+                                          'action': 'buy_pack',
+                                          'key': pp['key'], 'price': pp['price']})
+                        continue
+                    except RuntimeError as e:
+                        log(f"[pack] покупка не удалась: {e}")
+                    except (TimeoutError, OSError) as e:
+                        # таймаут API при покупке пака (ран 414: воспроизводится
+                        # на обоих прогонах серии): ресинхронизируемся и
+                        # выясняем, прошла ли покупка на самом деле
+                        log(f"[pack] таймаут при покупке пака: {e} — "
+                            f"ресинхронизация")
+                        gs_new = None
+                        for _ in range(3):
+                            time.sleep(1)
+                            try:
+                                gs_new = call('gamestate')
+                                break
+                            except (TimeoutError, OSError):
+                                continue
+                        if gs_new is None:
+                            raise RuntimeError('игра не отвечает после '
+                                               'покупки пака — ран потерян')
+                        packs_before = (gs.get('packs') or {}).get('cards') or []
+                        packs_after = (gs_new.get('packs') or {}).get('cards') or []
+                        if (isinstance(packs_after, dict)
+                                or isinstance(packs_before, dict)):
+                            packs_before = list(packs_before)
+                            packs_after = list(packs_after)
+                        if (len(packs_after) < len(packs_before)
+                                or (gs_new.get('money', 0) or 0) < money_before):
+                            log('[pack] покупка прошла (ресинк) — продолжаю')
+                            gs = gs_new
+                            shop_pack_bought = True
+                            if pp['key'].startswith('p_buffoon'):
+                                shop_buffoons += 1
+                            continue
+                        log('[pack] покупка НЕ прошла — пропускаю пак, '
+                            'работаю с магазином')
+                        gs = gs_new
+            # 2) джокеры/планеты: двухфазная политика
+            # счётчик «жизни» decay-джокеров (правило юзера 09.12): сколько
+            # раундов джокер прожил; умирающий sells заранее вместо исчезновения
+            jcards = [(c or {}).get('key')
+                      for c in ((gs.get('jokers') or {}).get('cards') or [])
+                      if isinstance(c, dict)]
+            for k in jcards:
+                if k in sh.DECAY_JOKERS:
+                    decay_rounds[k] = (decay_rounds[k] + 1
+                                       if k in decay_rounds else 0)
+            for k in list(decay_rounds):
+                if k not in jcards:
+                    decay_rounds.pop(k)     # джокер ушёл — забыли счётчик
+            gs['_decay_rounds'] = decay_rounds
+            d = sh.decide(gs, shop_rerolls, shop_bought_run,
+                          aggro_keep=55 if seed_money else None)
+            log(f"[shop] фаза {d['phase']}"
+                + (", УГРОЗА" if d['threat'] else "")
+                + f" (боевая сила {d['combat_eff']}, "
+                + f"топ-рука: {d.get('top_hand')})")
+            if d['action'] == 'buy':
+                log(f"[shop] ПОКУПКА {d['key']} за ${d['price']} — {d['why']}")
+                try:
+                    if d.get('sell'):
+                        s = d['sell']
+                        log(f"[shop] ПРОДАЖА {s['key']} (+${s['sell']}) — замена")
+                        gs = call('sell', {'joker': s['idx']})
+                        gs = call('gamestate')
+                    # ваучер — отдельный параметр buy!
+                    if d.get('kind') == 'voucher':
+                        gs = call('buy', {'voucher': d['idx']})
+                    else:
+                        gs = call('buy', {'card': d['idx']})
+                    gs = call('gamestate')
+                    if d.get('tag') == 'planet':
+                        use_consumables(gs)
+                    if d.get('key') == 'v_seed_money':
+                        seed_money = True
+                        log('[правило] Seed Money куплен: порог фазы 2 '
+                            'для реболла поднят с $30 до $55 до конца рана')
+                except RuntimeError as e:
+                    log(f"[shop] покупка не удалась: {e} — ухожу дальше")
+                    gs = call('next_round')
+                    visit_log, shop_rerolls = [], 0
+                    continue
+                shop_bought_run += 1
+                visit_log.append({'ante': gs['ante_num'],
+                                  'money_after': gs['money'], 'action': 'buy',
+                                  'key': d['key'], 'price': d['price'],
+                                  'eff': d['eff'], 'value': d['value'],
+                                  'why': d['why'], 'phase': d['phase'],
+                                  'threat': d['threat'],
+                                  'sell': d.get('sell'),
+                                  'top_hand': d.get('top_hand')})
+                time.sleep(0.8)
+            elif d['action'] == 'reroll':
+                log(f"[shop] РЕБОЛЛ за ${d['cost']} — {d['why']}")
+                try:
+                    gs = call('reroll')
+                    gs = call('gamestate')
+                except RuntimeError as e:
+                    log(f"[shop] реболл не удался: {e} — ухожу дальше")
+                    gs = call('next_round')
+                    visit_log, shop_rerolls = [], 0
+                    continue
+                shop_rerolls += 1
+                visit_log.append({'ante': gs['ante_num'],
+                                  'money_after': gs['money'], 'action': 'reroll',
+                                  'cost': d['cost'], 'why': d['why'],
+                                  'phase': d['phase'],
+                                  'evals': d['evals']})
+                time.sleep(0.8)
+            elif d['action'] == 'sell':
+                log(f"[shop] ПРОДАЖА {d['key']} (+${d['sell_val']}) — {d['why']}")
+                try:
+                    gs = call('sell', {'joker': d['idx']})
+                    gs = call('gamestate')
+                    decay_rounds.pop(d['key'], None)
+                    visit_log.append({'ante': gs['ante_num'],
+                                      'money_after': gs['money'],
+                                      'action': 'sell_decay',
+                                      'key': d['key'], 'price': d['sell_val']})
+                except RuntimeError as e:
+                    log(f"[shop] продажа не удалась: {e}")
+                except (TimeoutError, OSError) as e:
+                    log(f"[shop] таймаут при продаже: {e} — ресинхронизация")
+                    gs = call('gamestate')
+                time.sleep(0.8)
+                continue     # состояние ещё SHOP — перепримем решение (слот свободен)
+            else:
+                log(f"[shop] ухожу дальше: {d['why']}")
+                shop_visits.append({
+                    'ante': gs['ante_num'], 'money': gs['money'],
+                    'items': items,
+                    'jokers': [c['key'] for c in (gs.get('jokers') or {}).get('cards', [])],
+                    'decisions': visit_log + [{'action': 'leave', 'why': d['why'],
+                                               'phase': d['phase'],
+                                               'threat': d['threat'],
+                                               'evals': d['evals']}],
+                })
+                visit_log, shop_rerolls = [], 0
+                shop_pack_bought = False
+                gs = call('next_round')
+        elif st == 'SMODS_BOOSTER_OPENED':
+            # пакет открыт (купили в магазине): выбрать карту или пропустить
+            guard = 0
+            while gs['state'] == 'SMODS_BOOSTER_OPENED' and guard < 5:
+                guard += 1
+                idx, why = sh.pick_from_pack(gs)
+                if idx is not None:
+                    log(f"[pack] выбираю #{idx} — {why}")
+                    params = {'card': idx}
+                else:
+                    log(f"[pack] пропускаю — {why}")
+                    params = {'skip': True}
+                money_b = gs.get('money', 0) or 0
+                try:
+                    gs = call('pack', params)
+                    if idx is not None and gs['state'] == 'SMODS_BOOSTER_OPENED':
+                        # выбор не закрыл пак (слот занят и т.п.) — skip
+                        cons = ((gs.get('consumables') or {}).get('cards')) or []
+                        if isinstance(cons, dict):
+                            cons = [cons[k] for k in sorted(cons, key=lambda x: int(x))]
+                        log('[pack] выбор не сработал (пак ещё открыт) — '
+                            f'консьюмаблы: {[c.get("key") for c in cons]} '
+                            '— skip')
+                        gs = call('pack', {'skip': True})
+                except RuntimeError as e:
+                    log(f"[pack] ошибка: {e} — пропускаю пак")
+                    gs = call('pack', {'skip': True})
+                # диагностика: куда делась выбранная карта (деньги/слоты)
+                if idx is not None:
+                    cons = ((gs.get('consumables') or {}).get('cards')) or []
+                    if isinstance(cons, dict):
+                        cons = [cons[k] for k in sorted(cons, key=lambda x: int(x))]
+                    log(f"[pack] после выбора: state={gs.get('state')}, "
+                        f"деньги {money_b}->${gs.get('money')}, "
+                        f"консьюмаблы: {[c.get('key') for c in cons]}")
+                time.sleep(0.5)
+            # если из пака взяли планету/таро — сразу активируем; карта из
+            # пака доезжает в слот с анимацией, поэтому ретраим с задержкой
+            use_consumables(gs)
+            for _retry in range(3):
+                cons = ((gs.get('consumables') or {}).get('cards')) or []
+                if isinstance(cons, dict):
+                    cons = [cons[k] for k in sorted(cons, key=lambda x: int(x))]
+                if not any(c.get('key') in ('c_hermit', 'c_temperance')
+                           for c in cons):
+                    break
+                time.sleep(1.0)
+                try:
+                    gs = call('gamestate')
+                except (RuntimeError, TimeoutError, OSError):
+                    break
+                use_consumables(gs)
+            time.sleep(0.3)
+        elif st == 'GAME_OVER':
+            won = gs.get('won')
+            log(f"\n=== РАН ОКОНЧЕН: {'ПОБЕДА!' if won else 'поражение'} "
+                f"| ante {gs['ante_num']}, round {gs['round_num']} ===")
+            if not won and current_blind:
+                # смерть всегда фиксируется (уникальный ключ — см. выше)
+                bkey = f"a{blind_ante or gs['ante_num']} {current_blind}"
+                blind_results[bkey] = 'loss'
+                r = gs.get('round') or {}
+                score = r.get('chips', 0)
+                gap = max(target - score, 0)
+                # диагностика: узкая смерть или разгром?
+                log(f"[смерть] блайнде: {tag} | цель {target}, "
+                    f"набрано {score}, отставание {gap} "
+                    f"({gap * 100 // max(target, 1)}%)")
+                blind_details[bkey] = {
+                    'target': target, 'score': score,
+                    'hands_used': blind_start['hands_left'] - r.get('hands_left', blind_start['hands_left']),
+                    'discards_used': blind_start['discards_left'] - r.get('discards_left', blind_start['discards_left']),
+                    'result': 'loss',
+                    'gap': gap,                      # диагностика: недобор
+                    'boss': boss_info,               # диагностика: имя/эффект
+                    'money': gs.get('money'),        # диагностика: резерв на смерти
+                }
+            death_blind = None if won else current_blind
+            break
+        else:
+            log(f'[{st}] — не поддерживается стратегией v2, выхожу')
+            break
+        time.sleep(0.2)
+
+    # ---- сохраняем результат рана в память для следующих запусков ----
+    mem['runs'].append({
+        'seed': seed,
+        'time': time.strftime('%Y-%m-%d %H:%M:%S'),
+        'antes_cleared': gs.get('ante_num', 1) - 1,
+        # простая сводка для adapt_params: 'boss' = 'loss' только если
+        # умерли именно на боссе (детали — в blind_details с ключами aN)
+        'blinds': {'boss': ('loss' if death_blind == 'boss' else 'win')},
+        'ante_reached': gs.get('ante_num', 1),
+        'money': gs.get('money'),
+        'jokers': [c['key'] for c in (gs.get('jokers') or {}).get('cards', [])],
+        'blind_details': blind_details,   # rich: цель/очки/руки/сбросы/кэш по блайнду
+        'shop_visits': shop_visits,       # rich: что предлагал магазин и сколько денег
+        'jokers_bought_run': shop_bought_run,  # куплено джокеров за ран
+        'econ_goal': {'money_target': 25, 'max_econ_jokers': 2,
+                      'met': (gs.get('money') or 0) >= 25},
+    })
+    save_memory(mem)
+    econ_ok = '✔' if (gs.get('money') or 0) >= 25 else '✘'
+    log(f"[память] результат записан: {blind_results} | ante {gs.get('ante_num')}, "
+        f"${gs.get('money')}, джокеров куплено: {shop_bought_run}, "
+        f"магазинов: {len(shop_visits)}, цель $25: {econ_ok}")
+
+if __name__ == '__main__':
+    seed = (sys.argv[1] if len(sys.argv) > 1
+            and not sys.argv[1].startswith('--') else None)
+    max_ante = (int(sys.argv[sys.argv.index('--ante') + 1])
+                if '--ante' in sys.argv else 5)
+    main(seed, max_ante)
