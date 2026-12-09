@@ -406,7 +406,13 @@ SUIT_TAROT = {'c_star': 'D', 'c_moon': 'C', 'c_sun': 'H', 'c_world': 'S'}
 # число целей: lovers=1, suit-таро=3, hanged_man=2). Выбор из пака —
 # немедленное использование, цели — индексы текущей руки.
 PACK_TAROT_TARGETS = {'c_lovers': 1, 'c_star': 3, 'c_moon': 3,
-                      'c_sun': 3, 'c_world': 3, 'c_hanged_man': 2}
+                      'c_sun': 3, 'c_world': 3, 'c_hanged_man': 2,
+                      # v15.4: Sigil — цели = ВСЯ рука в одну масть
+                      'c_sigil': -1}
+
+# v15.4: таро -> его фиксированная масть (игра НЕ даёт выбрать масть:
+# Moon всегда трефы и т.д.) — брать из пака только если масть = целевой
+TARGET_TAROT = {'C': 'c_moon', 'D': 'c_star', 'H': 'c_sun', 'S': 'c_world'}
 
 def pack_targets_for(gs, key):
     """Чистая функция: цели (0-based индексы руки) для таро, выбранного из
@@ -423,13 +429,55 @@ def pack_targets_for(gs, key):
         # истончение: 2 младшие карты
         order = sorted(range(len(keys)), key=lambda i: ranks[i])
         return order[:2]
+    if key == 'c_sigil':
+        # v15.4: вся рука -> одна масть (берём только без доминанты)
+        return list(range(len(keys)))
     suit = SUIT_TAROT.get(key)
     if suit:
-        # конвертим 3 НЕ-целевой масти в целевую (масть-доминанта получает
-        # выгоду даже при max_suit_n < 3 — после конверсии будет 3+)
-        tg = [i for i, kk in enumerate(keys) if kk.split('_')[0] != suit][:3]
+        # v15.4: масть таро ФИКСИРОВАНА игрой — перекраска имеет смысл
+        # только если она совпадает с целевой мастью колоды; иначе None
+        # (вызывающий пробует следующую карту пака)
+        tgt = deck_target_suit(gs)
+        if suit != tgt:
+            return None
+        # конвертим 3 НЕ-целевые карт в целевую (даже при <3 таких —
+        # после конверсии доминанта усилится)
+        # конвертим 3 НЕ-целевые карты; если их <3 — добираем уже целевыми
+        # (игре нужен ровно 3 таргета, перекрас своих не вредит)
+        others = [i for i, kk in enumerate(keys) if kk.split('_')[0] != tgt]
+        rest = [i for i in range(len(keys)) if i not in others]
+        tg = (others + rest)[:3]
         return tg if len(tg) == 3 else None
     return []
+
+# ---- v15.4: приоритет выбора из паков под флеш-стек ----
+# 1) без доминантной масти (<35%) — Sigil первой очереди в Spectral-паке;
+# 2) в Arcana-паке — suit-таро, ЧЬЯ масть совпадает с целевой мастью колоды
+#    (масть таро фиксирована игрой; перекраска в чужую масть размывает стек);
+# 3) остальное — базовая логика shop.pick_from_pack.
+_orig_pick_from_pack = sh.pick_from_pack
+
+def _pick_from_pack_flush(gs, exclude=()):
+    cards = ((gs.get('pack') or {}).get('cards')) or []
+    if isinstance(cards, dict):
+        cards = [cards[k] for k in sorted(cards, key=lambda x: int(x))]
+    keys = [(c or {}).get('key') for c in cards]
+    _, share = deck_suit_share(gs)
+    if share < FLUSH_SIGIL_SHARE and 'c_sigil' in keys:
+        i = next((i for i, kk in enumerate(keys)
+                  if kk == 'c_sigil' and i not in exclude), None)
+        if i is not None:
+            return i, 'Sigil: доминанты нет — вся рука в одну масть'
+    tgt = deck_target_suit(gs)
+    tk = TARGET_TAROT.get(tgt)
+    if tk and tk in keys:
+        i = next((i for i, kk in enumerate(keys)
+                  if kk == tk and i not in exclude), None)
+        if i is not None:
+            return i, f'{tk}: 3 карты -> {tgt} (масть-доминанта колоды)'
+    return _orig_pick_from_pack(gs, exclude=exclude)
+
+sh.pick_from_pack = _pick_from_pack_flush
 
 # ---- v15.1: перестановка руки (rearrange API) под «первую карту» ----
 # юзер 10.12: «карты, которые ты разыгрываешь можно переставлять…

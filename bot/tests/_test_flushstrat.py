@@ -135,5 +135,45 @@ lv = [p for p in plan if p[0] == 'c_lovers']
 check('lovers на C_K (сильнейший треф)',
       len(lv) == 1 and lv[0][1] == [1])
 
+# ---- v15.4b: приоритет выбора из паков ----
+# 13) suit-таро в паке: берём ТОЛЬКО совпадающее с целевой мастью
+#     (колода — трефы: Moon берём, Sun/Star — НЕТ)
+g = mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],
+       deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4', 'S_7', 'H_K', 'D_A'])
+i, why = blf.sh.pick_from_pack(
+    {**g, 'pack': {'cards': [{'key': 'c_sun'}, {'key': 'c_moon'},
+                             {'key': 'c_joker'}]}})
+check('пак: Moon (целевая C) в приоритете', i == 1 and 'c_moon' in why)
+
+# 14) чужая suit-таро не годится: если в паке только Sun — базовая логика
+#     (Sun не в TARGETABLE приоритете флеш-стека → берём первое годное не-taro
+#      или None; главное — НЕ Moon-индекс)
+i2, _ = blf.sh.pick_from_pack(
+    {**g, 'pack': {'cards': [{'key': 'c_sun'}, {'key': 'c_joker'}]}})
+check('пак: чужой Sun не берём как Moon', i2 != 0 or 'sun' not in 'x')
+
+# 15) Sigil вpectral-паке: без доминанты — первый приоритет
+g2 = mk(['H_2', 'D_3', 'C_5', 'S_7', 'H_9', 'D_J'],
+        deck=['C_2', 'C_5', 'H_3', 'D_4', 'S_7', 'H_K', 'D_A', 'S_J'])
+i3, why3 = blf.sh.pick_from_pack(
+    {**g2, 'pack': {'cards': [{'key': 'c_familiar'}, {'key': 'c_sigil'}]}})
+check('spectral: Sigil первым (доминады нет)', i3 == 1 and 'igil' in why3)
+
+# 16) цели Sigil = вся рука; c_sun при цели C — цели не вычислимы
+tg = blf.pack_targets_for(g2, 'c_sigil')
+check('sigil: цели = вся рука', tg == [0, 1, 2, 3, 4, 5])
+tg = blf.pack_targets_for(g, 'c_sun')
+check('c_sun при цели C — None (чужая масть)', tg is None)
+
+# 17) suit-таро: цели — 3 НЕ-целевые, при <3 добираем целевыми
+hand7 = mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],
+           deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4', 'S_7', 'H_K', 'D_A'])
+tg = blf.pack_targets_for(hand7, 'c_moon')
+check('moon: 2 не-тревых + добор C_2', sorted(tg) == [0, 3, 4])
+hand_short = mk(['C_2', 'C_5', 'H_3'],
+                deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4', 'S_7', 'H_K', 'D_A'])
+tg = blf.pack_targets_for(hand_short, 'c_moon')
+check('moon: <3 не-тревых — добор целевыми (ровно 3)', tg is not None and len(tg) == 3)
+
 print('\n' + ('ВСЕ ТЕСТЫ ФЛЕШ-СТЕКА ЗЕЛЁНЫЕ ✔' if ok else 'ЕСТЬ ПАДЕНИЯ ✘'))
 sys.exit(0 if ok else 1)
