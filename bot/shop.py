@@ -750,6 +750,13 @@ def decide(gs, rerolls_done=0, bought_run=0, aggro_keep=None):
             continue
         if v[1] < 6 and best is not None:
             continue
+        # под угрозой (мощь < нормы анты) малые ваучеры — расточительство,
+        # ЕСТЬ В ИСТОРИИ БОЯ: деньги лучше в реболл боевого джокера (ран 511:
+        # куплен v_tarot_merchant за $10 при боевой силе 13/26 — не спасло).
+        # Пустая витрина -> реболлить нечего, ваучер берём (правило юзера
+        # Seed Money: _test_rules).
+        if (v[1] < 6 and thr and c_eff < need and shop_items(gs)):
+            continue
         cand = {'action': 'buy', 'kind': 'voucher', 'idx': pos, 'key': key,
                 'tag': 'voucher', 'price': price, 'eff': v[1],
                 'value': round(v[1] / max(price, 1), 2),

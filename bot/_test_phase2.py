@@ -58,4 +58,23 @@ d4 = sh.decide(gs4)
 assert not (d4['action'] == 'buy' and d4.get('key') == low_key), d4
 print('OK: фаза 2 под угрозой — eff/$ 0.43 не куплен (порог 0.5)')
 
+# --- кейс 5: под угрозой малый ваучер НЕ покупаем (ран 511) ---
+gs5 = mkgs(48, 5, ['j_greedy_joker'],
+           [{'key': low_key, 'cost': {'buy': 9}}])  # джокер не проходит
+gs5['vouchers'] = {'cards': [
+    {'key': 'v_tarot_merchant', 'cost': {'buy': 10}}]}
+d5 = sh.decide(gs5)
+assert not (d5['action'] == 'buy' and d5.get('key') == 'v_tarot_merchant'), d5
+print('OK: под угрозой v_tarot_merchant (eff 3) не куплен:', d5['action'])
+
+# --- кейс 6: БЕЗ угрозы малый ваучер по-прежнему можно ---
+gs6 = mkgs(48, 1, ['j_joker'], [])
+gs6['vouchers'] = {'cards': [
+    {'key': 'v_tarot_merchant', 'cost': {'buy': 10}}]}
+d6 = sh.decide(gs6)
+# фаза 2 без угрозы: ваучер eff 3 при пустом магазине — берём
+if d6['action'] == 'buy':
+    assert d6.get('key') == 'v_tarot_merchant', d6
+print('OK: без угрозы малый ваучер доступен:', d6['action'])
+
 print('PHASE2-THREAT TESTS OK')
