@@ -343,6 +343,34 @@ def use_consumables(gs):
 #  * Black Hole/Ankh/Ectoplasm/Soul работают и в SHOP (безцелые).
 
 SUIT_TAROT = {'c_star': 'D', 'c_moon': 'C', 'c_sun': 'H', 'c_world': 'S'}
+# v15.2: таро, требующие targets при выборе из пака (pack.lua валидирует
+# число целей: lovers=1, suit-таро=3, hanged_man=2). Выбор из пака —
+# немедленное использование, цели — индексы текущей руки.
+PACK_TAROT_TARGETS = {'c_lovers': 1, 'c_star': 3, 'c_moon': 3,
+                      'c_sun': 3, 'c_world': 3, 'c_hanged_man': 2}
+
+def pack_targets_for(gs, key):
+    """Чистая функция: цели (0-based индексы руки) для таро, выбранного из
+    пака. None — цели не вычислимы (пустая рука / мало чужих карт)."""
+    hand = _area_cards(gs.get('hand'))
+    keys = [c.get('key') for c in hand]
+    if not keys:
+        return None
+    ranks = [RANK_MAP.get(k.split('_', 1)[1], 0) for k in keys]
+    if key == 'c_lovers':
+        # wild на сильнейшую карту руки
+        return [max(range(len(keys)), key=lambda i: ranks[i])]
+    if key == 'c_hanged_man':
+        # истончение: 2 младшие карты
+        order = sorted(range(len(keys)), key=lambda i: ranks[i])
+        return order[:2]
+    suit = SUIT_TAROT.get(key)
+    if suit:
+        # конвертим 3 НЕ-целевой масти в целевую (масть-доминанта получает
+        # выгоду даже при max_suit_n < 3 — после конверсии будет 3+)
+        tg = [i for i, kk in enumerate(keys) if kk.split('_')[0] != suit][:3]
+        return tg if len(tg) == 3 else None
+    return []
 
 # ---- v15.1: перестановка руки (rearrange API) под «первую карту» ----
 # юзер 10.12: «карты, которые ты разыгрываешь можно переставлять…
@@ -939,9 +967,27 @@ def main(seed=None, max_ante=5):
             while gs['state'] == 'SMODS_BOOSTER_OPENED' and guard < 5:
                 guard += 1
                 idx, why = sh.pick_from_pack(gs, exclude=failed_picks)
+                # v15.2: таро с целями — pack.lua требует targets сразу
+                # (выбор из пака = немедленный use_card)
+                if idx is not None:
+                    pk = ((gs.get('pack') or {}).get('cards')) or []
+                    if isinstance(pk, dict):
+                        pk = [pk[k] for k in sorted(pk, key=lambda x: int(x))]
+                    pkey = (pk[idx] or {}).get('key') if idx < len(pk) else None
+                    if pkey in PACK_TAROT_TARGETS:
+                        tg = pack_targets_for(gs, pkey)
+                        if tg:
+                            why += f' | цели {tg}'
+                        else:
+                            log(f'[pack] {pkey}: цели не вычислимы — пробую '
+                                'следующую карту')
+                            failed_picks.add(idx)
+                            continue
                 if idx is not None:
                     log(f"[pack] выбираю #{idx} — {why}")
                     params = {'card': idx}
+                    if pkey in PACK_TAROT_TARGETS:
+                        params['targets'] = tg
                 else:
                     log(f"[pack] пропускаю — {why}")
                     params = {'skip': True}

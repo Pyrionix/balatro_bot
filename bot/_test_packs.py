@@ -41,7 +41,8 @@ check('arcana: Lovers взят в слот', idx == 0 and 'Lovers' in why)
 
 g = gs_open(['c_lovers', 'c_star'], cons=('c_fool', 'c_justice'))
 idx, why = sh.pick_from_pack(g)
-check('arcana: слоты полны — таро не берём', idx is None)
+check('arcana: слоты полны — Lovers всё равно берём (выбор немедленный)',
+      idx == 0)
 
 g = gs_open(['c_lovers', 'c_star'], cons=('c_fool',))
 idx, why = sh.pick_from_pack(g)
@@ -67,7 +68,7 @@ check('spectral: Familiar взят', idx == 1 and 'Familiar' in why)
 
 g = gs_open(['c_black_hole', 'c_familiar'], cons=('c_fool', 'c_justice'))
 idx, why = sh.pick_from_pack(g)
-check('spectral: Black Hole берётся даже без слота', idx == 0)
+check('spectral: Black Hole берётся (выбор немедленный)', idx == 0)
 
 g = gs_open(['c_soul'], jokers=('j_a', 'j_b', 'j_c', 'j_d', 'j_e'))
 idx, why = sh.pick_from_pack(g)
@@ -94,11 +95,11 @@ g = gs_open([], money=10, packs=[pcard('p_spectral_normal_1', 8)])
 d = sh.pack_buy_plan(g)
 check('pack_buy: spectral в фазе 1 — не Покупаем', d is None)
 
-g = gs_open([], money=30,
+g = gs_open([], money=40,
             cons=('c_fool', 'c_justice'),
             packs=[pcard('p_spectral_normal_1', 8)])
 d = sh.pack_buy_plan(g)
-check('pack_buy: нет свободных слотов — spectral не Покупаем', d is None)
+check('pack_buy: слоты полны — spectral Покупаем (v15.2)', d is not None)
 
 g = gs_open([], money=40, jokers=('j_a', 'j_b', 'j_c', 'j_d', 'j_e'),
             packs=[pcard('p_spectral_normal_1', 8)])
@@ -159,6 +160,24 @@ g['hand']['cards'][2]['modifier'] = {'enhancement': 'glass'}
 ro = bl.reorder_for_first_card(g, [0, 1, 2])
 check('reorder: glass 9 приоритетнее King? нет — King 10 < glass 9x2=18',
       ro is not None and ro[0][0] == 2)
+
+# ---- 5) цели таро из пака (v15.2, pack.lua требует targets сразу) ----
+def hgs2(keys):
+    return {'hand': {'limit': 8, 'cards': [{'key': k, 'id': i}
+                                           for i, k in enumerate(keys)]}}
+
+g = hgs2(['S_2', 'H_K', 'D_5', 'C_9'])
+check('targets: lovers — сильнейшая карта', bl.pack_targets_for(g, 'c_lovers') == [1])
+check('targets: hanged_man — 2 младшие',
+      bl.pack_targets_for(g, 'c_hanged_man') == sorted([0, 2]))  # 2,5
+check('targets: sun (черви) — 3 не-червовых',
+      bl.pack_targets_for(g, 'c_sun') == [0, 2, 3])
+g = hgs2(['H_2', 'H_5', 'H_9', 'H_K', 'S_3'])
+check('targets: moon (clubs) — первые 3 не-club',
+      bl.pack_targets_for(g, 'c_moon') == [0, 1, 2])
+check('targets: пустая рука — None',
+      bl.pack_targets_for({'hand': {'cards': []}}, 'c_sun') is None)
+check('targets: не таро — []', bl.pack_targets_for(g, 'c_familiar') == [])
 
 print('ИТОГ:', 'ЗЕЛЁНО' if ok else 'ПРОВАЛ')
 sys.exit(0 if ok else 1)

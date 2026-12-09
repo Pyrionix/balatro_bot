@@ -542,23 +542,17 @@ def pack_buy_plan(gs, buffoons_bought=0):
             if key.startswith('p_celestial') and money - price >= REROLL_KEEP:
                 return {'idx': pos, 'key': key, 'price': price,
                         'why': 'Celestial-пак: шанс на планету для наших рук'}
-        # v15.1 (ошибка юзера 10.12: «не открываешь спектрал паки»):
-        # Spectral-пак в фазе 2 — Familiar/Grim/Incantation растят руку,
-        # Black Hole качает уровни, Soul даёт легендарку. Нужно хотя бы
-        # одно действие: свободный слот консьюмбла ИЛИ джокера.
-        cons_area = gs.get('consumables') or {}
-        ccards = cons_area.get('cards')
-        if isinstance(ccards, dict):
-            ccards = [ccards[k] for k in sorted(ccards, key=lambda x: int(x))]
-        cons_free = len(ccards or []) < (cons_area.get('limit', 2) or 2)
-        if cons_free or slots_free > 0:
-            for pos, c in enumerate(cards):
-                key = c.get('key', '')
-                price = ((c.get('cost') or {}).get('buy')) or 0
-                if (key.startswith('p_spectral')
-                        and money - price >= REROLL_KEEP):
-                    return {'idx': pos, 'key': key, 'price': price,
-                            'why': 'Spectral-пак: растящие карты/Black Hole/Soul'}
+        # v15.2: Spectral-пак в фазе 2 — выбор из пака немедленный (pack.lua:
+        # use_card), слоты не нужны: Familiar/Grim/Incantation растят руку,
+        # Black Hole качает уровни, Soul даёт легендарку (нужен слот джокера,
+        # но пак покупается при любом раскладе — Soul лишь одна из карт).
+        for pos, c in enumerate(cards):
+            key = c.get('key', '')
+            price = ((c.get('cost') or {}).get('buy')) or 0
+            if (key.startswith('p_spectral')
+                    and money - price >= REROLL_KEEP):
+                return {'idx': pos, 'key': key, 'price': price,
+                        'why': 'Spectral-пак: растящие карты/Black Hole/Soul'}
         # Arcana-пак (таро) — фаза 2: годные таро (слот джокера, планеты
         # через High Priestess, удвоение денег через Hermit)
         for pos, c in enumerate(cards):
@@ -592,7 +586,7 @@ def pick_from_pack(gs, exclude=frozenset()):
     редкие руки (SF/FF/FH) не рассматриваем.
     Arcana: «простые» таро + v15.1 целевые (Lovers/масти/Hanged Man) —
     в слот консьюмбла, сработают в начале блайнда (plan_hand_modifiers).
-    Spectral (v15.1): Familiar/Grim/Incantation/Sigil/Immolate в слот,
+    Spectral (v15.2): немедленный выбор (use_card); Soul — при слоте джокера.
     Soul — при слоте джокера, Black Hole — сразу.
     exclude: индексы карт, которые уже пробовали взять и не вышли
     (бот добавляет при «пак ещё открыт» и пробует следующую карту).
@@ -635,19 +629,12 @@ def pick_from_pack(gs, exclude=frozenset()):
         if best and best[0] >= 3:
             return best[1], f"планета {cards[best[1]].get('key')}: {best[2]} (eff≈{best[0]})"
         return None, 'нет годной планеты в паке'
-    # v15.1 (ошибка юзера 10.12: «не открываешь спектрал паки»): спектральные
-    # карты, которые мы реально используем. Растящие (Familiar/Grim/
-    # Incantation) и целевые (Sigil/Immolate) доезжают в слот и срабатывают
-    # в начале блайнда (plan_hand_modifiers); Soul — если есть слот джокера;
-    # Black Hole активируется сразу (use_consumables).
+    # v15.2 (разбор исходников мода pack.lua): выбор из пака = НЕМЕДЛЕННОЕ
+    # использование (G.FUNCS.use_card) — конс-слот НЕ нужен. Целевые таро
+    # требуют параметр targets (индексы руки) — их считает bot_live.
+    # Spectral: Soul добавляет джокера — нужен слот джокера; остальные
+    # (Familiar/Grim/Incantation/Sigil/Immolate/Black Hole) — немедленные.
     if any(c.get('key') in SPECTRAL_KEYS for c in cards):
-        cons = gs.get('consumables') or {}
-        ccards = cons.get('cards')
-        if isinstance(ccards, dict):
-            ccards = [ccards[k] for k in sorted(ccards, key=lambda x: int(x))]
-        cons_cnt = len(ccards or [])
-        cons_lim = cons.get('limit', 2) or 2
-        free_cons = cons_cnt < cons_lim
         for key, why in SPECTRAL_USEFUL:
             i = next((i for i, c in enumerate(cards)
                       if c.get('key') == key and i not in exclude), None)
@@ -655,11 +642,9 @@ def pick_from_pack(gs, exclude=frozenset()):
                 continue
             if key == 'c_soul':
                 if slots_free > 0:
-                    return i, why
+                    return i, why + ' (сразу)'
                 continue
-            if key != 'c_black_hole' and not free_cons:
-                continue
-            return i, why
+            return i, why + ' (сразу)'
         return None, 'в Spectral-паке нет годных карт для нас'
     # v15.1 (ошибка юзера 10.12: «открыл таро пак и не использовал ни одной
     # карты»): берём и целевые таро — они доезжают в слот и срабатывают
@@ -681,19 +666,18 @@ def pick_from_pack(gs, exclude=frozenset()):
     if 'c_temperance' in keys \
             and keys.index('c_temperance') not in exclude:
         return keys.index('c_temperance'), 'Temperance: деньги за продажу джокеров'
-    if 'c_high_priestess' in keys and cons_cnt < cons_limit \
+    if 'c_high_priestess' in keys \
             and keys.index('c_high_priestess') not in exclude:
-        return keys.index('c_high_priestess'), 'High Priestess: 2 случайные планеты'
+        return keys.index('c_high_priestess'), 'High Priestess: 2 случайные планеты (сразу)'
     if 'c_joker' in keys and money >= 14 \
             and keys.index('c_joker') not in exclude:
         return keys.index('c_joker'), 'The Joker: +1 слот джокера навсегда'
-    # v15.1 (ошибка юзера 10.12: «открыл таро пак и не использовал ни одной
-    # карты»): целевые таро, которые plan_hand_modifiers (bot_live) применит
-    # в начале блайнда — берём в слот, если он свободен
-    if cons_cnt < cons_limit:
-        for k, why in TARGETABLE_TAROT:
-            if k in keys and keys.index(k) not in exclude:
-                return keys.index(k), f'{why} -> слот, сработает в начале блайнда'
+    # v15.2: целевые таро — выбор из пака это немедленное использование с
+    # параметром targets (индексы руки считает bot_live.pack_targets_for);
+    # конс-слот не нужен
+    for k, why in TARGETABLE_TAROT:
+        if k in keys and keys.index(k) not in exclude:
+            return keys.index(k), f'{why} (сразу, цели по hand)'
     return None, 'в Arcana-паке нет используемых нами таро'
 
 def decide(gs, rerolls_done=0, bought_run=0, aggro_keep=None):
