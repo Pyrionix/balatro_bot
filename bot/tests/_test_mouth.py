@@ -4,7 +4,7 @@
 Баг рана 501: бот играл при The Mouth стрит -> флеш -> пару; игра обнуляет
 чужие типы, три руки сгорели в ноль (2403/4000 — смерть анте 3)."""
 import sys
-sys.path.insert(0, '.')
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import balatro_bot as bb
 from balatro_bot import Card
 

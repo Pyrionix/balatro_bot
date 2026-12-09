@@ -1,5 +1,5 @@
 ﻿import sys
-sys.path.insert(0, 'bot')
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import balatro_bot as bb
 
 C = bb.Card

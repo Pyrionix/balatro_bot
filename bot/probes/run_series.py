@@ -6,6 +6,8 @@ bot_memory.json (результаты предыдущих ранов) и ада
 (итерации MCTS, EFFICIENCY_BONUS), а в конце записывает свой исход.
 """
 import sys
+import sys
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import bot_live
 
 _args = sys.argv[1:]

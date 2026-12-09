@@ -5,10 +5,10 @@ r"""v14.3: покупка c_hermit в магазине — печатный ст
 политика уходила «брать нечего» — деньги мёртвым кэшем. Hermit удваивает
 деньги (+до $20) и активируется бесплатно (use_consumables).
 
-Запуск: py bot\_test_hermit.py
+Запуск: py bot\tests\_test_hermit.py
 """
 import sys
-sys.path.insert(0, 'bot')
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import shop as sh
 
 

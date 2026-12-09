@@ -8,7 +8,7 @@ import json
 import sys
 import time
 import urllib.request
-sys.path.insert(0, 'bot')
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import bot_live as bl
 
 API = 'http://127.0.0.1:12346'

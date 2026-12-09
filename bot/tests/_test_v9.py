@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Проверка v9: уровни рук, xmult, мастоджокеры, сброс с аффинити."""
 import random
+import sys
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 from balatro_bot import (Card, HANDS, hand_base, score_play, affinity_suits,
                          _discard_sort_key, make_deck)
 

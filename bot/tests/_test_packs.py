@@ -10,10 +10,10 @@ r"""v15.1: паки и перестановка руки — юнит-тесты
   3) rearrange: лучшая карта — в начало разыгрываемой руки при
      Hanging Chad (ретриггер 1-й) / Photograph (x2 первой фигурке).
 
-Запуск: py bot\_test_packs.py
+Запуск: py bot\tests\_test_packs.py
 """
 import sys
-sys.path.insert(0, 'bot')
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import shop as sh
 import bot_live as bl
 

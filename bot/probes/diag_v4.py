@@ -9,7 +9,7 @@
      чем сыгранная.
 """
 import os, re, sys
-sys.path.insert(0, '.')
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import bot_live as bl
 from itertools import combinations
 

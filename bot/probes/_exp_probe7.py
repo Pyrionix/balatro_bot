@@ -77,7 +77,7 @@ for attempt in range(12):
         s = gs.get('shop') or {}
         return cards(s)
     # фактическая проверка: try buy via decide
-    sys.path.insert(0, 'bot')
+    import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
     import shop as sh
     d = sh.pack_buy_plan({**gs, 'packs': {'cards': shop_data.get('packs', [])}})
     keys = [c.get('key', '') for c in shop_data.get('cards', [])]
@@ -114,7 +114,7 @@ pkeys = [c.get('key') for c in pk]
 print('пак:', pkeys)
 
 # цель: целевое таро с targets (по приоритету shop.pick_from_pack)
-sys.path.insert(0, 'bot')
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import shop as sh
 idx, why = sh.pick_from_pack(gs)
 print('выбор:', idx, why)
@@ -128,7 +128,7 @@ if idx is None:
 pkey = pk[idx].get('key')
 params = {'card': idx}
 if pkey in ('c_lovers', 'c_star', 'c_moon', 'c_sun', 'c_world', 'c_hanged_man'):
-    sys.path.insert(0, 'bot')
+    import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
     import bot_live as bl
     tg = bl.pack_targets_for(gs, pkey)
     print('цели:', tg)

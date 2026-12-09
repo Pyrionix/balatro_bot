@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 r"""v14.1: Celestial-пак под угрозой блайнда (фаза 1) — новая проверка.
 
-Запуск: py bot\_test_celestial.py
+Запуск: py bot\tests\_test_celestial.py
 """
 import sys
-sys.path.insert(0, 'bot')
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import shop as sh
 
 

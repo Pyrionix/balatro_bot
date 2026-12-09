@@ -3,6 +3,8 @@
 4 одной масти + дубли рангов закрывали почти всю руку — в сброс попадала
 0-1 карта, рыбалка была бесполезной. Теперь: EV = P(собрать за тянущие карты)
 × базовые очки, рыбачим план с лучшим EV."""
+import sys
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import balatro_bot as B
 
 class S:

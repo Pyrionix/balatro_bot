@@ -8,10 +8,10 @@ r"""v15.0: план модификаторов руки (plan_hand_modifiers) �
   * Familiar/Grim/Incantation: рука растёт (+улучшенные карты);
   * Sigil/Ouija: вся рука -> 1 масть/ранг.
 
-Запуск: py bot\_test_modcards.py
+Запуск: py bot\tests\_test_modcards.py
 """
 import sys
-sys.path.insert(0, 'bot')
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import bot_live as bl
 
 

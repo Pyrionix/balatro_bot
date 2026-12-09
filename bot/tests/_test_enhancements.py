@@ -7,7 +7,7 @@ edition: FOIL/HOLO/POLYCHROME, ...}. Улучшения персистентны
 меняют КОЛОДУ — бот обязан их учитывать (правило юзера 10.12).
 WILD = ЛЮБАЯ МАСТЬ, ранг фиксирован (правка юзера 10.12)."""
 import sys
-sys.path.insert(0, '.')
+import os as _os; sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import balatro_bot as bb
 from balatro_bot import Card
 

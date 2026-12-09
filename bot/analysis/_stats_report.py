@@ -5,7 +5,8 @@
 import json, re, sys
 from pathlib import Path
 
-LOGS = Path('logs')
+_ROOT = Path(__file__).resolve().parent.parent.parent
+LOGS = _ROOT / 'logs'
 SKIP = {'diag_v4_out.txt', 'diag_repro_out.txt', 'test_policy_v4.txt',
         'jokers_enums.txt', 'run_series_v3_err.txt', 'run_v2_test_err.txt'}
 
@@ -131,7 +132,7 @@ def main():
             print(f"{ra['seed']:>6}{ra['ante']:>11}{rb['ante']:>8}"
                   f"{ra.get('money', -1):>7}{rb.get('money', -1):>6}"
                   f"{ra['rerolls']:>9}{rb['rerolls']:>7}")
-    out = Path('reports') / 'runs_stats.json'
+    out = (_ROOT / 'reports') / 'runs_stats.json'
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(all_runs, ensure_ascii=False, indent=1),
                    encoding='utf-8')

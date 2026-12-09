@@ -5,6 +5,8 @@
 ниже нормы анты, в магазине джокер eff=3 за $4-5 -> раньше уходили
 («нет выгодных покупок»), теперь берём.
 """
+import os as _os, sys
+sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
 import shop as sh
 
 def mkgs(money, ante, jokers, shop_cards):
