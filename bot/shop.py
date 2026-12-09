@@ -103,9 +103,12 @@ JOKER_HANDS = {'j_jolly': 'Pair', 'j_sly': 'Pair', 'j_duo': 'Pair',
                'j_droll': 'Flush', 'j_crafty': 'Flush', 'j_tribe': 'Flush',
                'j_family': 'Four of a Kind'}
 # примерная доля играющих рук (частота для ценности планет)
+# High Card — НЕ 0.20: его играются только когда больше нечего (мусорная
+# рука-вынужденное); иначе планета Pluto выглядела «выгодной» (ран 503:
+# $3 на High Card вместо качающихся флеш/фулл-хаусов).
 HAND_FREQ = {'Pair': 0.45, 'Two Pair': 0.25, 'Three of a Kind': 0.15,
              'Straight': 0.10, 'Flush': 0.12, 'Full House': 0.06,
-             'Four of a Kind': 0.03, 'High Card': 0.20,
+             'Four of a Kind': 0.03, 'High Card': 0.03,
              'Straight Flush': 0.01, 'Five of a Kind': 0.005,
              'Flush House': 0.005, 'Flush Five': 0.002}
 # руки, которые сложно собрать — НЕ считаем своими (правило юзера)
