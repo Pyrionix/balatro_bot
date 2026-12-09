@@ -648,6 +648,40 @@ def plan_hand_modifiers(gs):
             plan.append(('c_lovers', [best], f'wild на {keys[best]}'))
     return plan
 
+def dump_final_deck(gs):
+    """Итог рана в лог: полная видимая колода (рука + остаток G.deck) —
+    количество, масти, улучшения/издания (правило юзера 10.10: выгружать
+    при GAME_OVER — победа или поражение)."""
+    allc = _area_cards(gs.get('hand')) + _area_cards(gs.get('cards'))
+    if not allc:
+        log('[колода-итог] API не отдал карты (рука+остаток пусты)')
+        return
+    suits, mods = Counter(), Counter()
+    items = []
+    for c in allc:
+        if isinstance(c, dict):
+            k = c.get('key') or '?'
+            m = c.get('modifier') or {}
+        else:
+            k, m = str(c), {}
+        su = k.split('_')[0] if '_' in k else '?'
+        suits[su] += 1
+        e = (m.get('enhancement') or '').lower()
+        ed = (m.get('edition') or '').lower()
+        if e:
+            mods[e] += 1
+        if ed:
+            mods['изд.: ' + ed] += 1
+        tag = ('+' + e) if e else ''
+        if ed:
+            tag += '/' + ed
+        items.append(k + tag)
+    suit_txt = ' '.join(f'{s}:{n}' for s, n in suits.most_common())
+    mod_txt = ' '.join(f'{k}×{n}' for k, n in mods.most_common()) or 'нет'
+    log(f'[колода-итог] карт: {len(allc)} | масти: {suit_txt} | '
+        f'улучшения: {mod_txt}')
+    log('[колода-итог] состав: ' + ' '.join(sorted(items)))
+
 def use_hand_modifiers(gs):
     """Выполнить план в начале блайнда (SELECTING_HAND). Целевые шаги
     пропускаются, если рука изменилась с момента планирования (индексы
@@ -1187,6 +1221,11 @@ def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило ю�
             won = gs.get('won')
             log(f"\n=== РАН ОКОНЧЕН: {'ПОБЕДА!' if won else 'поражение'} "
                 f"| ante {gs['ante_num']}, round {gs['round_num']} ===")
+            # правило юзера 10.10: итоговая колода (enhanced/масти/количество)
+            try:
+                dump_final_deck(gs)
+            except Exception as e:
+                log(f'[колода-итог] сбой дампа: {e}')
             if not won and current_blind:
                 # смерть всегда фиксируется (уникальный ключ — см. выше)
                 bkey = f"a{blind_ante or gs['ante_num']} {current_blind}"
