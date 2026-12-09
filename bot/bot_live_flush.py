@@ -641,7 +641,7 @@ def use_hand_modifiers(gs):
                 pass
     return gs
 
-def main(seed=None, max_ante=5):
+def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило юзера 10.12)
     mem = load_memory()
     iters, boss_losses, n_prev = adapt_params(mem)
     log(f"[адаптация] предыдущих ранов: {n_prev}, поражений боссов (посл.5): "
