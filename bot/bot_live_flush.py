@@ -34,10 +34,31 @@ FLUSH_BOOST = 6     # прибавка eff флешеру в оценке маг
 JUPITER_BOOST = 8   # прибавка eff Юпитеру
 _orig_evaluate_card = sh.evaluate_card
 
+_CUR_GS = {}
+
 def _evaluate_card_flush(card, owned_keys=(), hands_data=None, top=None):
-    """Оценка карточки с приоритетом флеш-стека (обёртка shop.evaluate_card)."""
-    e, tag, why = _orig_evaluate_card(card, owned_keys, hands_data, top)
+    """Оценка карточки с приоритетом флеш-стека (обёртка shop.evaluate_card).
+
+    v15.4c: deck-модифицирующие консьюмаблы (suit-таро, Sigil) — shop.py
+    даёт им eff=0 («в v2 не покупаем»), поэтому оцениваем их сами:
+    второстепенная цель юзера 10.12 — чаще брать таро изменения колоды."""
     key = card.get('key', '')
+    if key in TARGET_TAROT.values() or key == 'c_sigil':
+        gs = _CUR_GS
+        if gs and (gs.get('hand') or gs.get('cards')):
+            if key == 'c_sigil':
+                _, share = deck_suit_share(gs)
+                if share < FLUSH_SIGIL_SHARE:
+                    return (10, 'stack',
+                            f'[стек] Sigil: доминанты нет ({share:.0%}) '
+                            f'— вся рука в 1 масть')
+                return 0, 'other', 'Sigil: доминанта есть — риск, не берём'
+            tgt = deck_target_suit(gs)
+            suit = SUIT_TAROT.get(key)
+            if suit == tgt:
+                return 9, 'stack', f'[стек] {key}: 3 карты -> {tgt} (масть)'
+            return 0, 'other', f'{key}: чужая масть — не для стека'
+    e, tag, why = _orig_evaluate_card(card, owned_keys, hands_data, top)
     if not e:
         return e, tag, why
     if key in FLUSH_JOKERS:
@@ -129,6 +150,9 @@ def call(method, params=None):
         raise
     if 'error' in resp:
         raise RuntimeError(f"{method}: {resp['error']}")
+    if method == 'gamestate':
+        _CUR_GS.clear()
+        _CUR_GS.update(resp['result'] or {})
     return resp['result']
 
 def parse_card(key):
@@ -634,8 +658,8 @@ def plan_hand_modifiers(gs):
     if not sigil_planned and target_n >= 2:
         for k, suit in SUIT_TAROT.items():
             if suit == target:
-                tg = [i for i, kk in enumerate(keys) if kk.split('_')[0] != target][:3]
-                if len(tg) == 3:
+                tg = pack_targets_for(gs, k)
+                if tg and len(tg) == 3:
                     plan.append((k, tg,
                                  f'3 карты -> {target} (стек: {target_n}+3)'))
                 break

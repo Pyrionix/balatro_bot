@@ -175,5 +175,25 @@ hand_short = mk(['C_2', 'C_5', 'H_3'],
 tg = blf.pack_targets_for(hand_short, 'c_moon')
 check('moon: <3 не-тревых — добор целевыми (ровно 3)', tg is not None and len(tg) == 3)
 
+# ---- v15.4c: покупка deck-mod консьюмаблов в магазине ----
+# 18) suit-таро целевой масти — eff 9 (берётся), чужое — 0 (не берёмся)
+blf._CUR_GS.clear()
+blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],
+                      deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4', 'S_7', 'H_K', 'D_A']))
+e1, _, _ = blf._evaluate_card_flush({'key': 'c_moon'})
+e2, _, _ = blf._evaluate_card_flush({'key': 'c_world'})
+check('shop: c_moon (цель C) eff 9, c_world eff 0',
+      e1 == 9 and e2 == 0)
+# 19) Sigil: без доминанты eff 10; с доминантой 0
+blf._CUR_GS.clear()
+blf._CUR_GS.update(mk(['H_2', 'D_3', 'C_5', 'S_7', 'H_9', 'D_J'],
+                      deck=['C_2', 'C_5', 'H_3', 'D_4', 'S_7', 'H_K', 'D_A', 'S_J']))
+es, _, _ = blf._evaluate_card_flush({'key': 'c_sigil'})
+blf._CUR_GS.clear()
+blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'C_K', 'H_3'],
+                      deck=['C_2', 'C_5', 'C_9', 'C_K', 'H_3', 'D_4', 'S_7', 'H_K']))
+es2, _, _ = blf._evaluate_card_flush({'key': 'c_sigil'})
+check('shop: Sigil 10 без доминанты, 0 при 4/8 треф', es == 10 and es2 == 0)
+
 print('\n' + ('ВСЕ ТЕСТЫ ФЛЕШ-СТЕКА ЗЕЛЁНЫЕ ✔' if ok else 'ЕСТЬ ПАДЕНИЯ ✘'))
 sys.exit(0 if ok else 1)
