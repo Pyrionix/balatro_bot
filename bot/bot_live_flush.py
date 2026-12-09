@@ -43,6 +43,18 @@ def _evaluate_card_flush(card, owned_keys=(), hands_data=None, top=None):
     даёт им eff=0 («в v2 не покупаем»), поэтому оцениваем их сами:
     второстепенная цель юзера 10.12 — чаще брать таро изменения колоды."""
     key = card.get('key', '')
+    if key == 'c_chariot':
+        # v15.4d: Steel —enhanced-карта для флеш-стека (вторичная цель юзера)
+        gs = _CUR_GS
+        if gs and (gs.get('hand') or gs.get('cards')):
+            n_enh = sum(1 for c in (_area_cards(gs.get('hand'))
+                                    + _area_cards(gs.get('cards')))
+                        if isinstance(c, dict)
+                        and ((c.get('modifier') or {}).get('enhancement')))
+            if n_enh < 6:
+                return (6, 'stack',
+                        f'[стек] Chariot: Steel-карта (enhanced×{n_enh})')
+        return 0, 'other', 'Chariot: enhanced уже хватает'
     if key in TARGET_TAROT.values() or key == 'c_sigil':
         gs = _CUR_GS
         if gs and (gs.get('hand') or gs.get('cards')):
@@ -432,7 +444,9 @@ SUIT_TAROT = {'c_star': 'D', 'c_moon': 'C', 'c_sun': 'H', 'c_world': 'S'}
 PACK_TAROT_TARGETS = {'c_lovers': 1, 'c_star': 3, 'c_moon': 3,
                       'c_sun': 3, 'c_world': 3, 'c_hanged_man': 2,
                       # v15.4: Sigil — цели = ВСЯ рука в одну масть
-                      'c_sigil': -1}
+                      'c_sigil': -1,
+                      # v15.4d: Chariot — enhance 1 карту в Steel
+                      'c_chariot': 1}
 
 # v15.4: таро -> его фиксированная масть (игра НЕ даёт выбрать масть:
 # Moon всегда трефы и т.д.) — брать из пака только если масть = целевой
@@ -456,6 +470,13 @@ def pack_targets_for(gs, key):
     if key == 'c_sigil':
         # v15.4: вся рука -> одна масть (берём только без доминанты)
         return list(range(len(keys)))
+    if key == 'c_chariot':
+        # v15.4d: Steel на сильнейшую карту ЦЕЛЕВОЙ масти (иначе — общую)
+        tgt = deck_target_suit(gs)
+        cands = [i for i, kk in enumerate(keys) if kk.split('_')[0] == tgt]
+        if not cands:
+            cands = list(range(len(keys)))
+        return [max(cands, key=lambda i: ranks[i])]
     suit = SUIT_TAROT.get(key)
     if suit:
         # v15.4: масть таро ФИКСИРОВАНА игрой — перекраска имеет смысл
@@ -639,6 +660,15 @@ def plan_hand_modifiers(gs):
                      f'{dom_share:.0%} < 35%)'))
 
     # 3) Ouija в флеш-стеке НЕ используем (ранги не наш путь).
+
+    # 3b) v15.4d: Chariot — enhanced Steel на сильнейшую карту целевой масти
+    if 'c_chariot' in cons and not any(kk == 'c_sigil' for kk, _, _ in plan):
+        cands = [i for i, kk in enumerate(keys) if kk.split('_')[0] == target]
+        if not cands:
+            cands = list(range(len(keys)))
+        best = max(cands,
+                     key=lambda i: RANK_MAP.get(keys[i].split('_', 1)[1], 0))
+        plan.append(('c_chariot', [best], f'Steel на {keys[best]}'))
 
     sigil_planned = any(k == 'c_sigil' for k, _, _ in plan)
 

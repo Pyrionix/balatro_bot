@@ -194,6 +194,21 @@ blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'C_K', 'H_3'],
                       deck=['C_2', 'C_5', 'C_9', 'C_K', 'H_3', 'D_4', 'S_7', 'H_K']))
 es2, _, _ = blf._evaluate_card_flush({'key': 'c_sigil'})
 check('shop: Sigil 10 без доминанты, 0 при 4/8 треф', es == 10 and es2 == 0)
+# 20) v15.4d: Chariot — Steel enhanced
+blf._CUR_GS.clear()
+blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],
+                      deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4', 'S_7', 'H_K', 'D_A']))
+ec, _, wyc = blf._evaluate_card_flush({'key': 'c_chariot'})
+check('shop: Chariot eff 6 (enhanced<6)', ec == 6)
+tg = blf.pack_targets_for(mk(['C_2', 'C_K', 'H_3', 'D_4', 'S_7'],
+                             deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4', 'S_7', 'H_K', 'D_A']),
+                          'c_chariot')
+check('chariot: Steel на C_K (сильнейший треф)', tg == [1])
+plan = blf.plan_hand_modifiers(mk(['C_2', 'C_K', 'H_3', 'D_4', 'S_7'],
+                                  cons=['c_chariot'], money=30,
+                                  deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4', 'S_7', 'H_K', 'D_A']))
+ch = [p for p in plan if p[0] == 'c_chariot']
+check('план: chariot -> Steel на C_K', len(ch) == 1 and ch[0][1] == [1])
 
 print('\n' + ('ВСЕ ТЕСТЫ ФЛЕШ-СТЕКА ЗЕЛЁНЫЕ ✔' if ok else 'ЕСТЬ ПАДЕНИЯ ✘'))
 sys.exit(0 if ok else 1)
