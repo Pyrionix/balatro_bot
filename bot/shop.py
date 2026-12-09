@@ -83,6 +83,30 @@ SYNERGIES = [
     ('j_shortcut', 'j_crazy'),             # стриты легче -> Crazy стреляет
 ]
 
+# v15.1: целевые таро, применимые в начале блайнда (plan_hand_modifiers,
+# bot_live) — из Arcana-пака берём в слот консьюмбла
+TARGETABLE_TAROT = [
+    ('c_lovers', 'Lovers: wild на сильнейшую карту'),
+    ('c_star', 'The Star: 3 карты -> бубны'),
+    ('c_moon', 'The Moon: 3 карты -> трефы'),
+    ('c_sun', 'The Sun: 3 карты -> черви'),
+    ('c_world', 'The World: 3 карты -> пики'),
+    ('c_hanged_man', 'Hanged Man: истончение (2 младшие карты)'),
+]
+# v15.1: спектральные карты, которые реально используем (приоритет выбора
+# из Spectral-пака). Растящие/целевые -> слот, сработают в начале блайнда;
+# soul -> слот джокера; black_hole -> активируется сразу.
+SPECTRAL_USEFUL = [
+    ('c_soul', 'Soul: легендарный джокер'),
+    ('c_black_hole', 'Black Hole: +1 уровень всем рукам'),
+    ('c_familiar', 'Familiar: жечь 1 + 3 улучшенных (рука растёт)'),
+    ('c_grim', 'Grim: жечь 1 + улучшенные фигурки'),
+    ('c_incantation', 'Incantation: жечь 1 + 2 улучшенных'),
+    ('c_sigil', 'Sigil: вся рука -> 1 масть (флеш-база)'),
+    ('c_immolate', 'Immolate: $20 + сжечь 5 карт'),
+]
+SPECTRAL_KEYS = {k for k, _ in SPECTRAL_USEFUL}
+
 # планета -> рука (и прирост +mult, +chips за уровень) — из enums.lua мода
 PLANET_HANDS = {'c_mercury': 'Pair', 'c_venus': 'Three of a Kind',
                 'c_earth': 'Full House', 'c_mars': 'Four of a Kind',
@@ -518,6 +542,23 @@ def pack_buy_plan(gs, buffoons_bought=0):
             if key.startswith('p_celestial') and money - price >= REROLL_KEEP:
                 return {'idx': pos, 'key': key, 'price': price,
                         'why': 'Celestial-пак: шанс на планету для наших рук'}
+        # v15.1 (ошибка юзера 10.12: «не открываешь спектрал паки»):
+        # Spectral-пак в фазе 2 — Familiar/Grim/Incantation растят руку,
+        # Black Hole качает уровни, Soul даёт легендарку. Нужно хотя бы
+        # одно действие: свободный слот консьюмбла ИЛИ джокера.
+        cons_area = gs.get('consumables') or {}
+        ccards = cons_area.get('cards')
+        if isinstance(ccards, dict):
+            ccards = [ccards[k] for k in sorted(ccards, key=lambda x: int(x))]
+        cons_free = len(ccards or []) < (cons_area.get('limit', 2) or 2)
+        if cons_free or slots_free > 0:
+            for pos, c in enumerate(cards):
+                key = c.get('key', '')
+                price = ((c.get('cost') or {}).get('buy')) or 0
+                if (key.startswith('p_spectral')
+                        and money - price >= REROLL_KEEP):
+                    return {'idx': pos, 'key': key, 'price': price,
+                            'why': 'Spectral-пак: растящие карты/Black Hole/Soul'}
         # Arcana-пак (таро) — фаза 2: годные таро (слот джокера, планеты
         # через High Priestess, удвоение денег через Hermit)
         for pos, c in enumerate(cards):
@@ -543,12 +584,18 @@ def pack_buy_plan(gs, buffoons_bought=0):
                                    'планета для уровня топ-руки'}
     return None
 
-def pick_from_pack(gs):
+def pick_from_pack(gs, exclude=frozenset()):
     """Что выбрать из открытого пака. Возвращает (idx|None, why).
 
     Buffoon: джокер с максимальным eff (если есть слот и eff >= 3).
     Celestial: планета с лучшим eff для НАШИХ рук (топ-рука, ассоциации);
     редкие руки (SF/FF/FH) не рассматриваем.
+    Arcana: «простые» таро + v15.1 целевые (Lovers/масти/Hanged Man) —
+    в слот консьюмбла, сработают в начале блайнда (plan_hand_modifiers).
+    Spectral (v15.1): Familiar/Grim/Incantation/Sigil/Immolate в слот,
+    Soul — при слоте джокера, Black Hole — сразу.
+    exclude: индексы карт, которые уже пробовали взять и не вышли
+    (бот добавляет при «пак ещё открыт» и пробует следующую карту).
     """
     pack = gs.get('pack') or {}
     cards = pack.get('cards')
@@ -565,6 +612,8 @@ def pick_from_pack(gs):
             return None, 'нет свободных слотов джокера'
         best = None
         for i, c in enumerate(cards):
+            if i in exclude:
+                continue
             info = JOKER_DB.get(c.get('key'))
             if info and (best is None or info[2] > best[0]):
                 best = (info[2], i)
@@ -577,6 +626,8 @@ def pick_from_pack(gs):
         top = top_hand(hands_data, owned_keys)
         best = None
         for i, c in enumerate(cards):
+            if i in exclude:
+                continue
             if c.get('key') in PLANET_HANDS:
                 e, hand = planet_value(c['key'], owned_keys, hands_data, top)
                 if best is None or e > best[0]:
@@ -584,9 +635,35 @@ def pick_from_pack(gs):
         if best and best[0] >= 3:
             return best[1], f"планета {cards[best[1]].get('key')}: {best[2]} (eff≈{best[0]})"
         return None, 'нет годной планеты в паке'
-    # arcana-пак (таро): берём только «простые» таро, которые бот умеет
-    # использовать сам (см. use_consumables в bot_live); таро с целями
-    # (Lovers/Strength/смена мастей) пока пропускаем
+    # v15.1 (ошибка юзера 10.12: «не открываешь спектрал паки»): спектральные
+    # карты, которые мы реально используем. Растящие (Familiar/Grim/
+    # Incantation) и целевые (Sigil/Immolate) доезжают в слот и срабатывают
+    # в начале блайнда (plan_hand_modifiers); Soul — если есть слот джокера;
+    # Black Hole активируется сразу (use_consumables).
+    if any(c.get('key') in SPECTRAL_KEYS for c in cards):
+        cons = gs.get('consumables') or {}
+        ccards = cons.get('cards')
+        if isinstance(ccards, dict):
+            ccards = [ccards[k] for k in sorted(ccards, key=lambda x: int(x))]
+        cons_cnt = len(ccards or [])
+        cons_lim = cons.get('limit', 2) or 2
+        free_cons = cons_cnt < cons_lim
+        for key, why in SPECTRAL_USEFUL:
+            i = next((i for i, c in enumerate(cards)
+                      if c.get('key') == key and i not in exclude), None)
+            if i is None:
+                continue
+            if key == 'c_soul':
+                if slots_free > 0:
+                    return i, why
+                continue
+            if key != 'c_black_hole' and not free_cons:
+                continue
+            return i, why
+        return None, 'в Spectral-паке нет годных карт для нас'
+    # v15.1 (ошибка юзера 10.12: «открыл таро пак и не использовал ни одной
+    # карты»): берём и целевые таро — они доезжают в слот и срабатывают
+    # в начале блайнда (plan_hand_modifiers в bot_live)
     money = gs.get('money', 0) or 0
     area = gs.get('consumables') or {}
     cons_cnt = len(area.get('cards') or [])
@@ -595,17 +672,28 @@ def pick_from_pack(gs):
     # Hermit удваивывает деньги (прибавка до $20) — выгодно ВСЕГДА,
     # а не только при деньгах < $10 (баг рана 407: пакет куплен, а Hermit
     # при $26 пропущен — юзер поймал). Берём при любых деньгах >= $2.
-    if 'c_hermit' in keys and money >= 2:
+    if 'c_hermit' in keys and money >= 2 \
+            and keys.index('c_hermit') not in exclude:
         return keys.index('c_hermit'), f'Hermit: удвоить деньги (+${min(money, 20)})'
     # Temperance (юзер 09.12): деньги = суммарная цена
     # продажи наших джокеров. Берём всегда — активация
     # бесплатна, деньги сверху (use_consumables активирует автоматически)
-    if 'c_temperance' in keys:
+    if 'c_temperance' in keys \
+            and keys.index('c_temperance') not in exclude:
         return keys.index('c_temperance'), 'Temperance: деньги за продажу джокеров'
-    if 'c_high_priestess' in keys and cons_cnt < cons_limit:
+    if 'c_high_priestess' in keys and cons_cnt < cons_limit \
+            and keys.index('c_high_priestess') not in exclude:
         return keys.index('c_high_priestess'), 'High Priestess: 2 случайные планеты'
-    if 'c_joker' in keys and money >= 14:
+    if 'c_joker' in keys and money >= 14 \
+            and keys.index('c_joker') not in exclude:
         return keys.index('c_joker'), 'The Joker: +1 слот джокера навсегда'
+    # v15.1 (ошибка юзера 10.12: «открыл таро пак и не использовал ни одной
+    # карты»): целевые таро, которые plan_hand_modifiers (bot_live) применит
+    # в начале блайнда — берём в слот, если он свободен
+    if cons_cnt < cons_limit:
+        for k, why in TARGETABLE_TAROT:
+            if k in keys and keys.index(k) not in exclude:
+                return keys.index(k), f'{why} -> слот, сработает в начале блайнда'
     return None, 'в Arcana-паке нет используемых нами таро'
 
 def decide(gs, rerolls_done=0, bought_run=0, aggro_keep=None):

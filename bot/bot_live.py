@@ -344,6 +344,67 @@ def use_consumables(gs):
 
 SUIT_TAROT = {'c_star': 'D', 'c_moon': 'C', 'c_sun': 'H', 'c_world': 'S'}
 
+# ---- v15.1: перестановка руки (rearrange API) под «первую карту» ----
+# юзер 10.12: «карты, которые ты разыгрываешь можно переставлять…
+# hanging chad бафает первую карту… photograph + hanging chad — на первый
+# слот хочется face card». Семантику perm подтвердил зонд 5 (_exp_probe5):
+# rearrange {'hand': perm} -> позиция i получает карту с текущего индекса
+# perm[i] (гипотеза A совпала с живым экспериментом).
+RANK_CHIPS = {'T': 10, 'J': 10, 'Q': 10, 'K': 10, 'A': 11}
+FACE_RANKS = ('J', 'Q', 'K')          # фигурки для Photograph (A — не фигурка)
+FIRST_TRIGGER_JOKERS = ('j_hanging_chad', 'j_photograph')
+
+def _card_first_score(card):
+    """Грубая ценность карты как ПЕРВОЙ scored-карты (ретриггер/x2 фигурке)."""
+    v = card.get('value') or {}
+    rank = v.get('rank') or ''
+    base = RANK_CHIPS.get(rank)
+    if base is None:
+        try:
+            base = int(rank)
+        except ValueError:
+            base = 0
+    enh = (card.get('modifier') or {}).get('enhancement') or ''
+    if enh == 'mult':
+        base += 6          # +4 mult пересчитывается при ретриггере
+    elif enh == 'bonus':
+        base += 5          # +30 chips
+    elif enh == 'glass':
+        base *= 2          # x2 mult
+    elif enh == 'stone':
+        base = 40          # плоские 50 chips без ранга
+    return base
+
+def reorder_for_first_card(gs, idxs):
+    """Чистая функция: порядок, ставящий лучшую карту в начало разыгрываемой
+    руки. Нужен только при j_hanging_chad (ретриггер первой карты) или
+    j_photograph (x2 первой фигурке); иначе None — лишний API-вызов не делаем.
+    Возвращает (perm, new_idxs, note) или None. Тестируется без API."""
+    owned = {c.get('key') for c in _area_cards(gs.get('jokers'))}
+    if not owned.intersection(FIRST_TRIGGER_JOKERS):
+        return None
+    hand = _area_cards(gs.get('hand'))
+    sel = list(idxs)
+    if len(sel) < 2:
+        return None
+    scored = sorted(sel, key=lambda i: -_card_first_score(hand[i]))
+    if 'j_photograph' in owned:
+        face = [i for i in scored
+                if (hand[i].get('value') or {}).get('rank') in FACE_RANKS]
+        if face:
+            scored = face + [i for i in scored if i not in face]
+    best = scored[0]
+    if best == min(sel):
+        return None                      # лучшая уже в начале руки
+    n = len(hand)
+    perm = ([best] + [i for i in sel if i != best]
+            + [j for j in range(n) if j not in sel])
+    new_idxs = [perm.index(i) for i in sel]
+    note = (f"{hand[best].get('key')} -> первая позиция"
+            + (' (Photograph: x2 фигурке)' if 'j_photograph' in owned
+               else ' (Hanging Chad: ретриггер)'))
+    return perm, new_idxs, note
+
 def plan_hand_modifiers(gs):
     """Чистая функция: план модификаторов руки для начала блайнда.
     Возвращает [(key, targets|None, note), ...]; targets — индексы карт руки.
@@ -620,6 +681,36 @@ def main(seed=None, max_ante=5):
                     eye_played.add(bb.classify(played)[0])
                 except Exception:
                     pass
+            # v15.1: переставить лучшую карту в начало руки (Hanging Chad /
+            # Photograph — баффают ПЕРВУЮ scored-карту; правило юзера 10.12)
+            if kind == 'play':
+                ro = reorder_for_first_card(gs, idxs)
+                if ro:
+                    perm, new_idxs, why = ro
+                    sel_ids = [(gs['hand']['cards'][i] or {}).get('id')
+                               for i in idxs]
+                    try:
+                        gs = call('rearrange', {'hand': perm})
+                        idxs = new_idxs
+                        log(f"[порядок] {why}")
+                    except RuntimeError as e:
+                        log(f'[порядок] перестановка не удалась: {e} — '
+                            'играю в исходном порядке')
+                    except (TimeoutError, OSError):
+                        # таймаут: перестановка могла пройти — ресинк и
+                        # переопределяем выбранные карты по стабильным id
+                        log('[порядок] таймаут rearrange — ресинхронизируюсь')
+                        try:
+                            gs = call('gamestate')
+                            pos = {}
+                            for j, c in enumerate(_area_cards(gs.get('hand'))):
+                                if c.get('id') is not None:
+                                    pos.setdefault(c.get('id'), j)
+                            if all(i in pos for i in sel_ids):
+                                idxs = [pos[i] for i in sel_ids]
+                                log(f'[порядок] карты переопознаны по id: {idxs}')
+                        except (RuntimeError, TimeoutError, OSError):
+                            pass
             try:
                 gs = call(kind, {'cards': idxs})
             except (TimeoutError, OSError) as e:
@@ -844,9 +935,10 @@ def main(seed=None, max_ante=5):
         elif st == 'SMODS_BOOSTER_OPENED':
             # пакет открыт (купили в магазине): выбрать карту или пропустить
             guard = 0
+            failed_picks = set()   # v15.1: карты, которые не вышли из пака
             while gs['state'] == 'SMODS_BOOSTER_OPENED' and guard < 5:
                 guard += 1
-                idx, why = sh.pick_from_pack(gs)
+                idx, why = sh.pick_from_pack(gs, exclude=failed_picks)
                 if idx is not None:
                     log(f"[pack] выбираю #{idx} — {why}")
                     params = {'card': idx}
@@ -857,14 +949,15 @@ def main(seed=None, max_ante=5):
                 try:
                     gs = call('pack', params)
                     if idx is not None and gs['state'] == 'SMODS_BOOSTER_OPENED':
-                        # выбор не закрыл пак (слот занят и т.п.) — skip
+                        # выбор не закрыл пак (слот занят и т.п.) — v15.1:
+                        # не пропускаем пак целиком, пробуем следующую карту
+                        failed_picks.add(idx)
                         cons = ((gs.get('consumables') or {}).get('cards')) or []
                         if isinstance(cons, dict):
                             cons = [cons[k] for k in sorted(cons, key=lambda x: int(x))]
                         log('[pack] выбор не сработал (пак ещё открыт) — '
-                            f'консьюмаблы: {[c.get("key") for c in cons]} '
-                            '— skip')
-                        gs = call('pack', {'skip': True})
+                            f'консьюмаблы: {[c.get("key") for c in cons]} — '
+                            'пробую следующую карту')
                 except RuntimeError as e:
                     log(f"[pack] ошибка: {e} — пропускаю пак")
                     gs = call('pack', {'skip': True})
