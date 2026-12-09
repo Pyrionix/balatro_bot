@@ -55,8 +55,30 @@ def call(method, params=None):
     body = json.dumps({'jsonrpc': '2.0', 'method': method,
                        'params': params or {}, 'id': _id}).encode()
     req = urllib.request.Request(API, body, {'Content-Type': 'application/json'})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        resp = json.loads(r.read())
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            resp = json.loads(r.read())
+    except (TimeoutError, OSError) as e:
+        # v14.2b (рана 531/541: таймаут API убивал глубокие раны):
+        # таймаут НЕ означает, что действие не выполнилось — НЕ повторяем
+        # action (риск двойного хода/покупки), вместо этого перечитываем
+        # фактическое gamestate и продолжаем по нему.
+        log(f"[call] {method}: таймаут ({e}) — перечитываю gamestate")
+        time.sleep(1.5)
+        for _ in range(3):
+            try:
+                gbody = json.dumps({'jsonrpc': '2.0', 'method': 'gamestate',
+                                    'params': {}, 'id': _id}).encode()
+                greq = urllib.request.Request(API, gbody,
+                                              {'Content-Type': 'application/json'})
+                with urllib.request.urlopen(greq, timeout=10) as r2:
+                    gresp = json.loads(r2.read())
+                if 'error' in gresp:
+                    raise RuntimeError(f"gamestate: {gresp['error']}")
+                return gresp['result']
+            except (TimeoutError, OSError):
+                time.sleep(1.5)
+        raise
     if 'error' in resp:
         raise RuntimeError(f"{method}: {resp['error']}")
     return resp['result']
