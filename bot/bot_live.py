@@ -600,6 +600,10 @@ def main(seed=None, max_ante=5):
                         # планету — сразу на руку; Hermit — сразу удвоить
                         # (иначе слот консьюмабла занят впустую)
                         use_consumables(gs)
+                        # v14.4: активация МЕНЯЕТ деньги/уровни — gs устарел.
+                        # Ран 550: удвоение Hermit не попало в решение
+                        # (ушли с $20 на столе) + фантомный повтор use().
+                        gs = call('gamestate')
                     if d.get('key') == 'v_seed_money':
                         seed_money = True
                         log('[правило] Seed Money куплен: порог фазы 2 '
