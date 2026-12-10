@@ -280,14 +280,28 @@ blf._CUR_GS.update(mk(['D_A', 'H_K', 'D_Q', 'D_J', 'S_T'],
 _a4 = blf.bb.affinity_suits([])
 check('v15.4p: рука D×3 -> аффинити держит дамы', '♦' in _a4)
 blf._CUR_GS.clear()
-# v15.4s: доминанта колоды (H) + рука H×3 и D×3 -> бережем ОБЕ масти
+# v15.4s->u: ОДНА целевая масть — рука H×3/D×3 + колода H 50% -> только ♥
 blf._COMMITTED_SUIT = None
-blf._CUR_GS.update(mk(['H_A', 'H_K', 'H_Q', 'D_3', 'D_5', 'D_8'],
+blf._CUR_GS.update(mk(['H_A', 'H_K', 'H_Q', 'H_6', 'D_3', 'D_5', 'D_8'],
                       deck=['H_A', 'H_K', 'H_Q', 'H_J', 'D_3', 'D_5',
                             'D_8', 'S_9']))
 _a5 = blf.bb.affinity_suits([])
-check('v15.4s: колода H-доминанта + рука H×3/D×3 -> aff = ♥ и ♦',
-      {'♥', '♦'} <= _a5)
+check('v15.4u: рука H×4/D×3 -> aff = только ♥',
+      '♥' in _a5 and '♦' not in _a5)
+blf._CUR_GS.clear()
+# v15.4u: рука D×4 + колода C 31% -> ♦ (рука 40 > колода 6.2)
+blf._CUR_GS.update(mk(['D_A', 'D_Q', 'D_J', 'D_4', 'S_9', 'H_5', 'C_6', 'S_2'],
+                      deck=['C_3', 'C_4', 'C_5', 'H_6', 'S_7', 'D_9', 'H_K', 'S_T']))
+_a6 = blf.bb.affinity_suits([])
+check('v15.4u: рука D×4 при колоде C 31% -> aff = только ♦',
+      '♦' in _a6 and '♣' not in _a6)
+blf._CUR_GS.clear()
+# v15.4u: рука ровная, колода C 31% -> бережём колодную доминанту
+blf._CUR_GS.update(mk(['C_3', 'H_6', 'S_7', 'D_9', 'H_K', 'S_T'],
+                      deck=['C_3', 'C_4', 'C_5', 'H_6', 'S_7', 'D_9', 'H_K', 'S_T']))
+_a7 = blf.bb.affinity_suits([])
+check('v15.4u: рука ровная + колода C 31% -> aff = только ♣',
+      '♣' in _a7 and '♦' not in _a7)
 blf._CUR_GS.clear()
 # 20) v15.4d: Chariot — Steel enhanced
 blf._CUR_GS.clear()

@@ -210,6 +210,14 @@ def call(method, params=None):
     if method == 'gamestate':
         _CUR_GS.clear()
         _CUR_GS.update(resp['result'] or {})
+    elif isinstance(resp.get('result'), dict) and (
+            'hand' in resp['result'] or 'state' in resp['result']):
+        # v15.4t: ответы действий (select/play/discard/...) тоже содержат
+        # состояние — синхронизируем _CUR_GS, иначе аффинити-обёртка видела
+        # устаревший hand=[] из gamestate раунда-оценки (баг: affinity
+        # wrapper никогда не видел живую руку, все фиксы 15.4m-s были
+        # иллюзией в лайве — ран 912 дамы гибали в сбросах)
+        _CUR_GS.update(resp['result'])
     return resp['result']
 
 def parse_card(key):
@@ -378,19 +386,17 @@ _orig_affinity_suits = bb.affinity_suits
 
 def _affinity_suits_flush(joker_names):
     aff = set(_orig_affinity_suits(joker_names))
-    v154s_suits = []
+    if _COMMITTED_SUIT:
+        # жёсткий коммит — единственная цель (v15.4m)
+        aff.add(SUIT_MAP[_COMMITTED_SUIT])
+        return aff
+    # v15.4u: ОДНА целевая масть — взвешенный выбор «рука vs колода».
+    # Прогон 19/912: union v15.4s защищал 3 масти (aff={♠,♣,♥}) — защита
+    # обессмысленная, бот рыбачил врасплох. Веса: рука count*10 против
+    # колода share*20; рука ≥3 карты предпочитается колоде 30-40%.
+    cands = {}
     t, share = (None, 0.0)
     if _CUR_GS:
-        # v15.4n: мягкий порог 30% — до 35% аффинити уже ведёт по доминанте
-        # (прогон 13, ран 912: 33% не давали масти даже аффинити)
-        t, share = deck_suit_share(_CUR_GS)
-        if t and share >= FLUSH_COMMIT_SHARE:
-            v154s_suits.append(t)
-    if _CUR_GS and not _COMMITTED_SUIT:
-        # v15.4p: 3+ карты одной масти в руке — бережём её (рыбалка на флеш
-        # под The Mouth: прогон 15, ран 912 — дамы D_8/D_Q ушли в сброс)
-        # v15.4s: union с доминантой колоды — прогон 18, ран 912: колода
-        # H-доминантная вела аффинити, дамы D×4 в руке гибали в сбросах
         hand = _area_cards(_CUR_GS.get('hand'))
         hc = Counter()
         for c in hand:
@@ -398,15 +404,15 @@ def _affinity_suits_flush(joker_names):
             k = str(k or '')
             if '_' in k:
                 hc[k.split('_')[0]] += 1
-        if hc:
-            for s, n in hc.items():
-                if n >= 3:
-                    v154s_suits.append(s)
-    if _COMMITTED_SUIT:
-        v154s_suits.append(_COMMITTED_SUIT)
-    for su in v154s_suits:
-        if su in SUIT_MAP:
-            aff.add(SUIT_MAP[su])
+        for s_, n_ in hc.items():
+            if n_ >= 3:
+                cands[s_] = n_ * 10
+        t, share = deck_suit_share(_CUR_GS)
+        if t and share >= FLUSH_COMMIT_SHARE:
+            cands[t] = max(cands.get(t, 0), share * 20)
+    if cands:
+        suit = max(cands, key=lambda k: cands[k])
+        aff.add(SUIT_MAP[suit])
     return aff
 
 bb.affinity_suits = _affinity_suits_flush
