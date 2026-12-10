@@ -347,5 +347,23 @@ check('v15.4o: chariot -> Steel на D_A (масть руки)',
 blf._COMMITTED_SUIT = None
 blf._CUR_GS.clear()
 
+# 20c) v15.4w: Chariot покупается при ПОЛНЫХ слотах джокеров (баг рана 911:
+# консьюмабл изменения колоды шёл через боевую ветку с требованием slots_free)
+blf._COMMITTED_SUIT = None
+blf._CUR_GS.clear()
+blf._CUR_GS.update(mk(['S_A', 'S_K', 'S_Q', 'H_4', 'D_5'],
+                      deck=['S_A', 'S_K', 'S_Q', 'H_4', 'D_5',
+                            'C_7', 'H_9', 'D_2']))
+gs_w = {'money': 28, 'ante_num': 2,
+        'jokers': {'limit': 5, 'cards': [{'key': 'j_joker'}] * 5},
+        'consumables': {'limit': 2, 'cards': []},
+        'shop': {'cards': [{'key': 'c_chariot', 'cost': {'buy': 3}}]},
+        'hands': {}}
+dw = sh.decide(gs_w, 0, 0)
+check('v15.4w: Chariot куплен при полных слотах джокеров',
+      dw['action'] == 'buy' and dw.get('key') == 'c_chariot')
+blf._COMMITTED_SUIT = None
+blf._CUR_GS.clear()
+
 print('\n' + ('ВСЕ ТЕСТЫ ФЛЕШ-СТЕКА ЗЕЛЁНЫЕ ✔' if ok else 'ЕСТЬ ПАДЕНИЯ ✘'))
 sys.exit(0 if ok else 1)

@@ -774,6 +774,14 @@ def decide(gs, rerolls_done=0, bought_run=0, aggro_keep=None):
             # при полных слотах и gamestate отдавал BAD_REQUEST)
             ok = (slots_free > 0 and econ_cnt < MAX_ECON_JOKERS and affordable
                   and phase == 2 and eff * 4 >= 1.2 * max(price, 1))
+        elif tag == 'stack':
+            # v15.4w: консьюмабл изменения колоды (Chariot/таро-масти/Sigil)
+            # НЕ занимает слот джокера (баг рана 911: Chariot $3 трижды
+            # пропущен — слоты джокеров были полны, боевая ветка требовала
+            # slots_free). Условие: свободный конс-слот + affordability;
+            # фаза 1 разрешена — второстепенная цель юзера (enhanced-карты)
+            ok = (affordable and cons_cnt < 2 and eff >= 3
+                  and eff / max(price, 1) >= 0.5)
         elif tag == 'planet':
             # планета не занимает слот джокера, но занимает слот консьюмабла;
             # фаза 1 — только если рука «наша» (есть наш джокер под неё)
