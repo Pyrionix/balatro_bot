@@ -47,6 +47,12 @@ def _score_play_flush(*args, **kw):
 
 bb.score_play = _score_play_flush
 
+# ---- v15.4j: пороги под угрозой (только для флеш-клона) ----
+# Прогон 9: при силе 0-4 на ante 1-2 бот пропускал j_square $4 /
+# j_ice_cream $5 (eff 2 < THREAT_MIN_EFF 3) и умирал на The Mouth/BB.
+sh.THREAT_MIN_EFF = 2     # боевой джокер за $4-5 лучше нуля
+sh.EMERG_REROLL_GAP = 3   # реболл при отставании >= 3 (было 6)
+
 _CUR_GS = {}
 
 def _evaluate_card_flush(card, owned_keys=(), hands_data=None, top=None):
