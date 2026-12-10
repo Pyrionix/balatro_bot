@@ -118,6 +118,10 @@ def _evaluate_card_flush(card, owned_keys=(), hands_data=None, top=None):
     return e, tag, why
 
 sh.evaluate_card = _evaluate_card_flush
+# v15.4aa: Paint Brush (+1 карта руки) — ядро флеш-стека: 9-10 карт в руке
+# делают флеш в разы достижимее. В базовой оценке eff=3 — ваучер не покупался
+# НИ РАЗУ за 26 ранов. Поднимаем до конкурентного уровня (7).
+sh.VOUCHERS['v_paint_brush'] = ('Paint Brush: +1 карта руки', 7)
 
 # v15.4g: буст eff флеш-джокеров В БД — иначе логика ЗАМЕНЫ (shop.decide)
 # сравнивает базовый eff и продаёт, например, j_crafty (+6 флеш-стек)

@@ -366,6 +366,8 @@ blf._COMMITTED_SUIT = None
 blf._CUR_GS.clear()
 
 # 20d) v15.4z: доминанты нет — suit-таро из пака = КОММИТ масти
+check('v15.4aa: Paint Brush повышен до eff 7 (ядро флеш-стека)',
+      sh.VOUCHERS['v_paint_brush'][1] == 7)
 def mk_pack(pkeys, deck, hand=('H_2', 'D_3', 'C_5', 'S_7')):
     g = mk(list(hand), deck=list(deck))
     g['pack'] = {'cards': [{'key': k} for k in pkeys]}
