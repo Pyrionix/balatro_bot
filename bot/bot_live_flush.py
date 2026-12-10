@@ -733,7 +733,7 @@ def dump_final_deck(gs):
     suit_txt = ' '.join(f'{s}:{n}' for s, n in suits.most_common())
     mod_txt = ' '.join(f'{k}×{n}' for k, n in mods.most_common()) or 'нет'
     log(f'[колода-итог] карт: {len(allc)} | масти: {suit_txt} | '
-        f'улучшения: {mod_txt}')
+        f'улучшения: {mod_txt} | (сброс не виден: API мода его не отдаёт)')
     log('[колода-итог] состав: ' + ' '.join(sorted(items)))
 
 def use_hand_modifiers(gs):
