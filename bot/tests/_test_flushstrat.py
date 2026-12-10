@@ -365,5 +365,30 @@ check('v15.4w: Chariot куплен при полных слотах джоке�
 blf._COMMITTED_SUIT = None
 blf._CUR_GS.clear()
 
+# 20d) v15.4z: доминанты нет — suit-таро из пака = КОММИТ масти
+def mk_pack(pkeys, deck, hand=('H_2', 'D_3', 'C_5', 'S_7')):
+    g = mk(list(hand), deck=list(deck))
+    g['pack'] = {'cards': [{'key': k} for k in pkeys]}
+    return g
+
+blf._COMMITTED_SUIT = None
+i, why = blf._pick_from_pack_flush(mk_pack(['c_lovers', 'c_star'],
+                                           ['H_2', 'D_3', 'C_5', 'S_7', 'H_K', 'D_A']))
+check('v15.4z: suit-таро при отсутствии доминанты выбран',
+      i == 1 and blf._COMMITTED_SUIT == 'D')
+blf._COMMITTED_SUIT = None
+
+# тай-брейк: масть, которой БОЛЬШЕ в колоде
+i, why = blf._pick_from_pack_flush(mk_pack(['c_star', 'c_moon'],
+                                           ['C_2', 'C_5', 'C_9', 'H_3', 'D_4', 'S_7']))
+check('v15.4z: тай-брейк в масть с большим числом карт (C)',
+      i == 1 and blf._COMMITTED_SUIT == 'C')
+blf._COMMITTED_SUIT = None
+
+# Юпитер по-прежнему выше suit-таро
+i, why = blf._pick_from_pack_flush(mk_pack(['c_star', 'c_jupiter'],
+                                           ['H_2', 'D_3', 'C_5', 'S_7']))
+check('v15.4z: Юпитер приоритетнее suit-таро', i == 1 and blf._COMMITTED_SUIT is None)
+
 print('\n' + ('ВСЕ ТЕСТЫ ФЛЕШ-СТЕКА ЗЕЛЁНЫЕ ✔' if ok else 'ЕСТЬ ПАДЕНИЯ ✘'))
 sys.exit(0 if ok else 1)

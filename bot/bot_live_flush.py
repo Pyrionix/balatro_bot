@@ -618,6 +618,7 @@ def pack_targets_for(gs, key):
 _orig_pick_from_pack = sh.pick_from_pack
 
 def _pick_from_pack_flush(gs, exclude=()):
+    global _COMMITTED_SUIT
     cards = ((gs.get('pack') or {}).get('cards')) or []
     if isinstance(cards, dict):
         cards = [cards[k] for k in sorted(cards, key=lambda x: int(x))]
@@ -634,6 +635,24 @@ def _pick_from_pack_flush(gs, exclude=()):
                   if kk == 'c_jupiter' and i not in exclude), None)
         if i is not None:
             return i, 'c_jupiter: Flush lvl+1 (ядро флеш-стека)'
+    # v15.4z: доминанты нет — КОММИТИМСЯ на масть suit-таро, которая выпала
+    # в паке (стратегия юзера: «какая выпадет в паках» — та и строится).
+    # Берём таро масти, которой в колоде БОЛЬШЕ всего (минимум конверсий).
+    if share < FLUSH_SIGIL_SHARE:
+        deck = _area_cards(gs.get('cards')) or _area_cards(gs.get('hand'))
+        cnt = Counter()
+        for c0 in deck:
+            k0 = c0.get('key') if isinstance(c0, dict) else c0
+            if '_' in str(k0 or ''):
+                cnt[str(k0).split('_')[0]] += 1
+        cands = [(kk, next(s for s, t in TARGET_TAROT.items() if t == kk))
+                 for kk in keys
+                 if kk in TARGET_TAROT.values() and kk not in exclude]
+        if cands:
+            kk, su = max(cands, key=lambda p: cnt.get(p[1], 0))
+            i = keys.index(kk)
+            _COMMITTED_SUIT = su
+            return i, f'{kk}: старт флеш-стека — коммит на масть {su}'
     tgt = deck_target_suit(gs)
     tk = TARGET_TAROT.get(tgt)
     if tk and tk in keys:
