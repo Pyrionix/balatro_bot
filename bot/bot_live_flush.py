@@ -324,7 +324,7 @@ def parse_boss_debuff(effect):
 
 def _state_from_gs(gs, boss_suits=frozenset(), no_repeat=False,
                    played_types=frozenset(), mouth_type=None,
-                   boss_cards=frozenset()):
+                   boss_cards=frozenset(), arm_active=False):
     """Собрать локальное состояние из gamestate (общий код для MCTS и выбора
     типа The Mouth)."""
     hand = [_bb_card(c) for c in _area_cards(gs.get('hand'))]
@@ -361,6 +361,7 @@ def _state_from_gs(gs, boss_suits=frozenset(), no_repeat=False,
     s.score = 0
     s.boss_suits = boss_suits        # дебафнутые масти босса (правило 09.12)
     s.boss_cards = boss_cards        # v15.4x: The Pillar — дебафнутые карты
+    s.arm_active = arm_active        # v15.4y: The Arm — снижение уровня руки
     s.no_repeat = no_repeat          # The Eye: типы рук не повторять (09.12)
     s.played_types = played_types    # уже сыгранные типы этого раунда
     s.mouth_type = mouth_type        # The Mouth: единственный тип руки (09.12)
@@ -368,11 +369,11 @@ def _state_from_gs(gs, boss_suits=frozenset(), no_repeat=False,
 
 def mcts_action(gs, need, iterations=800, boss_suits=frozenset(),
                 no_repeat=False, played_types=frozenset(), mouth_type=None,
-                boss_cards=frozenset()):
+                boss_cards=frozenset(), arm_active=False):
     """Собрать локальное состояние из gamestate и вернуть решение MCTS."""
     s = _state_from_gs(gs, boss_suits=boss_suits, no_repeat=no_repeat,
                        played_types=played_types, mouth_type=mouth_type,
-                       boss_cards=boss_cards)
+                       boss_cards=boss_cards, arm_active=arm_active)
     s.target = need
     act, _ = bb.choose_action(s, iterations=iterations, depth_limit=2, value=True)
     return act
@@ -961,6 +962,7 @@ def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило ю�
     boss_debuff = frozenset() # дебафнутые масти босса (правило 09.12)
     # v15.4x: The Pillar — «Cards played previously this Ante are debuffed»
     pillar_active = False     # дебафф ПО КАРТАМ (ран 911: ante 6, The Pillar)
+    arm_active = False        # v15.4y: The Arm — снижение уровня руки
     played_ante = set()       # (rank, suit-символ) сыгранных карт ТЕКУЩЕЙ анты
     last_ante_seen = None
     eye_active = False        # босс The Eye: типы рук не повторять (09.12)
@@ -1017,6 +1019,12 @@ def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило ю�
                 if pillar_active:
                     log(f"[босс] THE PILLAR: дебафф {len(played_ante)} карт, "
                         'сыгранных в этой анте ранее — MCTS их избегает')
+                # v15.4y: The Arm — каждый повтор типа руки в раунде на -1 уровень
+                arm_active = ('decrease level' in boss_info['effect'].lower()
+                              or boss_info['name'] == 'The Arm')
+                if arm_active:
+                    log('[босс] THE ARM: повтор руки снижает её уровень — '
+                        'MCTS чередует типы')
                 # правило юзера 09.12: The Eye — каждый тип руки один раз
                 eff = boss_info['effect'].lower()
                 eye_active = (boss_info['name'] == 'The Eye'
@@ -1037,6 +1045,7 @@ def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило ю�
                 boss_info = None
                 boss_debuff = frozenset()
                 pillar_active = False   # v15.4x: не-босс — дебаффа карт нет
+                arm_active = False      # v15.4y: не-босс — снижения уровня нет
                 eye_active = False
                 mouth_active = False
                 mouth_type = None
@@ -1089,6 +1098,7 @@ def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило ю�
                                      boss_cards=(frozenset(played_ante)
                                                  if pillar_active
                                                  else frozenset()),
+                                     arm_active=arm_active,
                                      no_repeat=eye_active,
                                      played_types=frozenset(eye_played),
                                      mouth_type=mouth_type)

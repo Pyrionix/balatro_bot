@@ -314,6 +314,8 @@ class State:
         self.no_repeat = False                  # The Eye: руки-типы не повторять
         self.played_types = frozenset()         # типы рук, сыгранные в раунде
         self.mouth_type = None                  # The Mouth: единственный тип руки
+        self.arm_active = False                 # v15.4y: The Arm — снижает уровень руки
+        self.round_counts = {}                  # v15.4y: сколько раз тип руки сыгран в раунде
 
     def clone(self):
         s = State.__new__(State)
@@ -327,6 +329,8 @@ class State:
         s.no_repeat = getattr(self, 'no_repeat', False)
         s.played_types = getattr(self, 'played_types', frozenset())
         s.mouth_type = getattr(self, 'mouth_type', None)
+        s.arm_active = getattr(self, 'arm_active', False)
+        s.round_counts = dict(getattr(self, 'round_counts', {}))
         return s
 
     def apply(self, action):
@@ -334,12 +338,22 @@ class State:
         s = self.clone()
         kind, idxs = action
         if kind == 'play':
-            gained, name, *_ = score_play(s.hand, idxs, s.jokers, s.levels,
+            if getattr(s, 'arm_active', False):
+                # v15.4y The Arm: каждый ПОВТОРНЫЙ тип руки в раунде скорится
+                # на сниженный уровень (уровень не падает ниже 1)
+                lv = {k: max(1, v - s.round_counts.get(k, 0))
+                      for k, v in s.levels.items()}
+            else:
+                lv = s.levels
+            gained, name, *_ = score_play(s.hand, idxs, s.jokers, lv,
                                         s.deck, s.discards_left, s.hands_left,
                                         deb=getattr(s, 'boss_suits', frozenset()),
                                         debc=getattr(s, 'boss_cards', frozenset()))
             s.score += gained
             s.hands_left -= 1
+            if getattr(s, 'arm_active', False) and name:
+                s.round_counts = dict(s.round_counts)
+                s.round_counts[name] = s.round_counts.get(name, 0) + 1
             if getattr(s, 'no_repeat', False) and name:
                 # The Eye (правило юзера 09.12): тип руки закрыт на весь раунд
                 s.played_types = s.played_types | {name}
