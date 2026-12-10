@@ -741,6 +741,8 @@ def plan_hand_modifiers(gs):
     has_pair = max_rank_n >= 2
     money = gs.get('money', 0) or 0
     _t, dom_share = deck_suit_share(gs)
+    _t2, _t2_share = (deck_suit_share(gs) if not _COMMITTED_SUIT
+                      else (None, 0.0))
     target = deck_target_suit(gs)  # v15.4e: с фиксацией на весь ран
     target_n = suits.get(target, 0)
 
@@ -764,7 +766,18 @@ def plan_hand_modifiers(gs):
 
     # 3b) v15.4d: Chariot — enhanced Steel на сильнейшую карту целевой масти
     if 'c_chariot' in cons and not any(kk == 'c_sigil' for kk, _, _ in plan):
-        cands = [i for i, kk in enumerate(keys) if kk.split('_')[0] == target]
+        # v15.4o: приоритет масти — коммит, затем мягкая доминанта (30%),
+        # затем доминанта РУКИ (её флеш реально играем сейчас). Ран 912:
+        # Steel ушёл на C_8 (доминада колоды), флеш игрался дамами.
+        cands = []
+        for _suit in (_COMMITTED_SUIT,
+                      target if (_t2 and _t2_share >= FLUSH_COMMIT_SHARE) else None,
+                      max_suit):
+            if _suit:
+                cands = [i for i, kk in enumerate(keys)
+                         if kk.split('_')[0] == _suit]
+                if cands:
+                    break
         if not cands:
             cands = list(range(len(keys)))
         best = max(cands,

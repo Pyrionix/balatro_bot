@@ -288,5 +288,17 @@ plan = blf.plan_hand_modifiers(mk(['C_2', 'C_K', 'H_3', 'D_4', 'S_7'],
 ch = [p for p in plan if p[0] == 'c_chariot']
 check('план: chariot -> Steel на C_K', len(ch) == 1 and ch[0][1] == [1])
 
+# 20b) v15.4o: chariot без-committed берёт масть РУКИ, не колоды
+blf._COMMITTED_SUIT = None
+blf._CUR_GS.clear()
+g_o = mk(['D_A', 'H_K', 'D_Q', 'D_J', 'S_T'],
+         cons=['c_chariot'], money=30,
+         deck=['S_3', 'C_4', 'H_5', 'D_6', 'S_7', 'C_8', 'H_9', 'D_10'])
+ch_o = [p for p in blf.plan_hand_modifiers(g_o) if p[0] == 'c_chariot']
+check('v15.4o: chariot -> Steel на D_A (масть руки)',
+      len(ch_o) == 1 and ch_o[0][1] == [0])
+blf._COMMITTED_SUIT = None
+blf._CUR_GS.clear()
+
 print('\n' + ('ВСЕ ТЕСТЫ ФЛЕШ-СТЕКА ЗЕЛЁНЫЕ ✔' if ok else 'ЕСТЬ ПАДЕНИЯ ✘'))
 sys.exit(0 if ok else 1)
