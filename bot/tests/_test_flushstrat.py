@@ -272,6 +272,14 @@ blf._CUR_GS.update(mk(['S_2', 'S_4', 'S_9', 'D_3', 'H_5'],
 _a3 = blf.bb.affinity_suits([])
 check('v15.4n: мягкий порог — доминанта 60% ведёт аффинити', '♠' in _a3)
 blf._CUR_GS.clear()
+# v15.4p: 3+ одной масти в руке (колода ровная) — бережём эту масть
+blf._COMMITTED_SUIT = None
+blf._CUR_GS.update(mk(['D_A', 'H_K', 'D_Q', 'D_J', 'S_T'],
+                      deck=['S_3', 'C_4', 'H_5', 'D_6', 'S_7', 'C_8',
+                            'H_9', 'D_10']))
+_a4 = blf.bb.affinity_suits([])
+check('v15.4p: рука D×3 -> аффинити держит дамы', '♦' in _a4)
+blf._CUR_GS.clear()
 # 20) v15.4d: Chariot — Steel enhanced
 blf._CUR_GS.clear()
 blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],

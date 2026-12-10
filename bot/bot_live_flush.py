@@ -385,6 +385,20 @@ def _affinity_suits_flush(joker_names):
         t, share = deck_suit_share(_CUR_GS)
         if t and share >= FLUSH_COMMIT_SHARE:
             suit = t
+    if not suit and _CUR_GS:
+        # v15.4p: 3+ карты одной масти в руке — бережём её (рыбалка на флеш
+        # под The Mouth: прогон 15, ран 912 — дамы D_8/D_Q ушли в сброс)
+        hand = _area_cards(_CUR_GS.get('hand'))
+        hc = Counter()
+        for c in hand:
+            k = c.get('key') if isinstance(c, dict) else c
+            k = str(k or '')
+            if '_' in k:
+                hc[k.split('_')[0]] += 1
+        if hc:
+            s, n = hc.most_common(1)[0]
+            if n >= 3:
+                suit = s
     if suit:
         aff.add(SUIT_MAP[suit])
     return aff
