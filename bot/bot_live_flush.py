@@ -611,10 +611,20 @@ def deck_suit_share(gs):
     s, n = suits.most_common(1)[0]
     return s, n / sum(suits.values())
 
+_COMMITTED_SUIT = None  # v15.4e: целевая масть фиксируется на весь ран
+
+
 def deck_target_suit(gs):
     """Целевая масть флеш-стека: доминанта КОЛОДЫ (что уже накопилось через
-    Sigil/таро/улучшенные карты); если колода не видна — доминанта руки."""
-    target, _ = deck_suit_share(gs)
+    Sigil/таро/улучшенные карты); если колода не видна — доминанта руки.
+    v15.4e: как только доля масти >= 35% — ФИКСИРУЕМ на весь ран (без
+    коммита цель «дрейфует» между блайндами и suit-таро не активируется)."""
+    global _COMMITTED_SUIT
+    if _COMMITTED_SUIT:
+        return _COMMITTED_SUIT
+    target, share = deck_suit_share(gs)
+    if target and share >= FLUSH_SIGIL_SHARE:
+        _COMMITTED_SUIT = target
     return target or 'H'
 
 def plan_hand_modifiers(gs):
@@ -639,8 +649,8 @@ def plan_hand_modifiers(gs):
     max_rank, max_rank_n = ranks.most_common(1)[0]
     has_pair = max_rank_n >= 2
     money = gs.get('money', 0) or 0
-    target, dom_share = deck_suit_share(gs)
-    target = target or 'H'
+    _t, dom_share = deck_suit_share(gs)
+    target = deck_target_suit(gs)  # v15.4e: с фиксацией на весь ран
     target_n = suits.get(target, 0)
 
     # 1) spectral с чистой выгодой: жгут 1 карту, кладут улучшенные (рука растёт)

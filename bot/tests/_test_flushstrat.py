@@ -57,11 +57,22 @@ check('flush самая частая рука',
       max(sh.HAND_FREQ, key=sh.HAND_FREQ.get) == 'Flush'
       and sh.HAND_FREQ['Flush'] == 0.35)
 
-# 4) deck_target_suit
+# 4) deck_target_suit (+ v15.4e фиксация)
+blf._COMMITTED_SUIT = None
 g = mk(['H_2', 'D_3'], deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4'])
-check('доминанта колоды', blf.deck_target_suit(g) == 'C')
+check('доминанта колоды + коммит C (2/5=40%)',
+      blf.deck_target_suit(g) == 'C' and blf._COMMITTED_SUIT == 'C')
 g = mk(['H_2', 'H_3', 'H_5', 'D_4', 'S_7'])
-check('фолбэк на руку (колоды нет)', blf.deck_target_suit(g) == 'H')
+check('после коммита цель не дрейфует', blf.deck_target_suit(g) == 'C')
+blf._COMMITTED_SUIT = None
+g = mk(['H_2', 'H_3', 'H_5', 'D_4', 'S_7'])
+check('фолбэк на руку + коммит H (3/5=60%)',
+      blf.deck_target_suit(g) == 'H' and blf._COMMITTED_SUIT == 'H')
+blf._COMMITTED_SUIT = None
+g = mk(['H_2', 'D_3', 'C_5', 'S_7'], deck=['H_2', 'D_3', 'C_5', 'S_7'])
+check('без доминанты — H, без коммита',
+      blf.deck_target_suit(g) == 'H' and blf._COMMITTED_SUIT is None)
+blf._COMMITTED_SUIT = None
 
 # 5) план: familiar всегда первым приоритетом
 plan = blf.plan_hand_modifiers(mk(['H_2', 'D_3', 'C_5', 'S_7', 'H_9', 'D_J'],
