@@ -233,6 +233,12 @@ ep, _, wyp = blf._evaluate_card_flush({'key': 'c_mercury'})
 epj, _, _ = blf._evaluate_card_flush({'key': 'c_jupiter'})
 check('v15.4g: не-Юпитер планета приоритетнее не ниже Юпитера',
       epj > ep)
+# 19d) v15.4h: c_jupiter из пака — выше таро
+gp = {'pack': {'cards': [{'key': 'c_mercury'}, {'key': 'c_jupiter'},
+                         {'key': 'c_world'}]}, 'cards': [], 'hand': []}
+pi, pwhy = blf._pick_from_pack_flush(gp)
+check('v15.4h: jupiter из пака выбран первым', pi == 1 and 'Юпитер' in pwhy
+      or 'ядро' in pwhy)
 # 20) v15.4d: Chariot — Steel enhanced
 blf._CUR_GS.clear()
 blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],

@@ -87,9 +87,14 @@ def _evaluate_card_flush(card, owned_keys=(), hands_data=None, top=None):
         e += JUPITER_BOOST
         why += f' [ЮПИТЕР: ядро флеш-стека +{JUPITER_BOOST}]'
     elif tag == 'planet':
-        # v15.4g: приоритет Юпитера (правило юзера) — прочие планеты вниз
-        e = max(1, e // 2)
-        why += ' [не Юпитер — приоритет ниже]'
+        # v15.4h: приоритет Юпитера (правило юзера) — прочие планеты вниз,
+        # но ТОЛЬКО без угрозы (прогон 7: урезание в фазе угрозы убило
+        # левелинг и ран 913 умер на ante3 вместо ante5)
+        ante = _CUR_GS.get('ante_num') or 1
+        threatened = sh.combat_power(owned_keys) < sh.COMBAT_NEED.get(ante, 40)
+        if not threatened:
+            e = max(1, e // 2)
+            why += ' [не Юпитер — приоритет ниже]'
     return e, tag, why
 
 sh.evaluate_card = _evaluate_card_flush
@@ -533,6 +538,12 @@ def _pick_from_pack_flush(gs, exclude=()):
                   if kk == 'c_sigil' and i not in exclude), None)
         if i is not None:
             return i, 'Sigil: доминанты нет — вся рука в одну масть'
+    # v15.4h: Юпитер из пака — выше таро (ядро флеш-стека, правило юзера)
+    if 'c_jupiter' in keys:
+        i = next((i for i, kk in enumerate(keys)
+                  if kk == 'c_jupiter' and i not in exclude), None)
+        if i is not None:
+            return i, 'c_jupiter: Flush lvl+1 (ядро флеш-стека)'
     tgt = deck_target_suit(gs)
     tk = TARGET_TAROT.get(tgt)
     if tk and tk in keys:
