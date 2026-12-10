@@ -246,6 +246,18 @@ _fh = [_bbc(10, '♠'), _bbc(11, '♠'), _bbc(12, '♠'), _bbc(13, '♠'),
 t1, n1, _, _ = blf.bb.score_play(_fh, [0, 1, 2, 3, 4], [], levels={'Flush': 1})
 t4, n4, _, _ = blf.bb.score_play(_fh, [0, 1, 2, 3, 4], [], levels={'Flush': 4})
 check('v15.4i: флеш биас — lv4 > lv1', n1 == 'Flush' and t4 > t1)
+# 19f) v15.4l: The Mouth коммитит флеш, если он не сильно слабее
+_st = blf.bb.State.__new__(blf.bb.State)
+_st.hand = [_bbc(10, '♠'), _bbc(11, '♠'), _bbc(2, '♥'), _bbc(5, '♦')]
+_st.deck, _st.jokers = [], []
+_st.levels = {'Flush': 1, 'Straight': 1, 'Pair': 1}
+_st.score = 0
+_st.boss_suits = frozenset(); _st.no_repeat = False
+_st.played_types = frozenset(); _st.mouth_type = None
+_st.target = 0; _st.hands_left = 4; _st.discards_left = 3
+_st.discards_total = 3
+check('v15.4l: mouth коммитит Flush при равных уровнях',
+      blf.bb.pick_mouth_type(_st) == 'Flush')
 # 20) v15.4d: Chariot — Steel enhanced
 blf._CUR_GS.clear()
 blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],

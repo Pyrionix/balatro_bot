@@ -370,6 +370,24 @@ def pick_mouth_type_live(gs):
     s = _state_from_gs(gs)
     return bb.pick_mouth_type(s)
 
+# ---- v15.4l: The Mouth коммитит флеш ----
+# Ран 912: оригинал взял 'Straight' (lv1) — флеш-стратегия умерла на 16%.
+# Флеш — идентичность стека: коммитимся на него, если он не сильно слабее.
+_orig_pick_mouth_type = bb.pick_mouth_type
+
+def _pick_mouth_type_flush(state):
+    t = _orig_pick_mouth_type(state)
+    if t == 'Flush':
+        return t
+    levels = getattr(state, 'levels', {}) or {}
+    lv_f = levels.get('Flush', 1) or 1
+    lv_t = levels.get(t, 1) or 1
+    if lv_f >= lv_t - 1:
+        return 'Flush'
+    return t
+
+bb.pick_mouth_type = _pick_mouth_type_flush
+
 def _area_cards(area):
     """Область gamestate (dict/None) -> список карт."""
     c = (area or {}).get('cards')
