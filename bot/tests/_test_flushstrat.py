@@ -239,6 +239,13 @@ gp = {'pack': {'cards': [{'key': 'c_mercury'}, {'key': 'c_jupiter'},
 pi, pwhy = blf._pick_from_pack_flush(gp)
 check('v15.4h: jupiter из пака выбран первым', pi == 1 and 'Юпитер' in pwhy
       or 'ядро' in pwhy)
+# 19e) v15.4i: биас MCTS на флеш — растёт с уровнем
+_bbc = blf.bb.Card
+_fh = [_bbc(10, '♠'), _bbc(11, '♠'), _bbc(12, '♠'), _bbc(13, '♠'),
+       _bbc(5, '♠'), _bbc(2, '♥')]
+t1, n1, _, _ = blf.bb.score_play(_fh, [0, 1, 2, 3, 4], [], levels={'Flush': 1})
+t4, n4, _, _ = blf.bb.score_play(_fh, [0, 1, 2, 3, 4], [], levels={'Flush': 4})
+check('v15.4i: флеш биас — lv4 > lv1', n1 == 'Flush' and t4 > t1)
 # 20) v15.4d: Chariot — Steel enhanced
 blf._CUR_GS.clear()
 blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],

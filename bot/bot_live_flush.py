@@ -34,6 +34,19 @@ FLUSH_BOOST = 6     # прибавка eff флешеру в оценке маг
 JUPITER_BOOST = 8   # прибавка eff Юпитеру
 _orig_evaluate_card = sh.evaluate_card
 
+# ---- v15.4i: биас MCTS на флеш ----
+_orig_score_play = bb.score_play
+
+def _score_play_flush(*args, **kw):
+    total, name, chips, mult = _orig_score_play(*args, **kw)
+    if name == 'Flush':
+        levels = kw.get('levels') or (args[3] if len(args) > 3 else None) or {}
+        lv = levels.get('Flush', 1) or 1
+        total = int(total * (1.0 + 0.10 * lv))
+    return total, name, chips, mult
+
+bb.score_play = _score_play_flush
+
 _CUR_GS = {}
 
 def _evaluate_card_flush(card, owned_keys=(), hands_data=None, top=None):
