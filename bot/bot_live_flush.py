@@ -370,6 +370,20 @@ def pick_mouth_type_live(gs):
     s = _state_from_gs(gs)
     return bb.pick_mouth_type(s)
 
+# ---- v15.4m: сбросы берегут целевую масть ----
+# Прогон 12: раны 914/912 — MCTS сбрасывал карты целевой масти, флеш-
+# потенциал колоды не рос. Ядро (AFFINITY) бережёт только масти suit-
+# джокеров; добавляем зафиксированную целевую масть.
+_orig_affinity_suits = bb.affinity_suits
+
+def _affinity_suits_flush(joker_names):
+    aff = set(_orig_affinity_suits(joker_names))
+    if _COMMITTED_SUIT:
+        aff.add(SUIT_MAP[_COMMITTED_SUIT])
+    return aff
+
+bb.affinity_suits = _affinity_suits_flush
+
 # ---- v15.4l: The Mouth коммитит флеш ----
 # Ран 912: оригинал взял 'Straight' (lv1) — флеш-стратегия умерла на 16%.
 # Флеш — идентичность стека: коммитимся на него, если он не сильно слабее.

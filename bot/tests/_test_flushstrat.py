@@ -258,6 +258,14 @@ _st.target = 0; _st.hands_left = 4; _st.discards_left = 3
 _st.discards_total = 3
 check('v15.4l: mouth коммитит Flush при равных уровнях',
       blf.bb.pick_mouth_type(_st) == 'Flush')
+# 19g) v15.4m: сбросы берегут целевую масть
+blf._COMMITTED_SUIT = 'S'
+_a = blf.bb.affinity_suits(['Greedy Joker'])
+check('v15.4m: affinity включает зафиксированную масть',
+      '♠' in _a and '♦' in _a)
+blf._COMMITTED_SUIT = None
+_a2 = blf.bb.affinity_suits(['Greedy Joker'])
+check('v15.4m: без-committed нет бонуса', '♠' not in _a2)
 # 20) v15.4d: Chariot — Steel enhanced
 blf._CUR_GS.clear()
 blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],
