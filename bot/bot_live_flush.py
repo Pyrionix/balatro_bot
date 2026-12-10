@@ -51,7 +51,8 @@ bb.score_play = _score_play_flush
 # Прогон 9: при силе 0-4 на ante 1-2 бот пропускал j_square $4 /
 # j_ice_cream $5 (eff 2 < THREAT_MIN_EFF 3) и умирал на The Mouth/BB.
 sh.THREAT_MIN_EFF = 2     # боевой джокер за $4-5 лучше нуля
-sh.EMERG_REROLL_GAP = 3   # реболл при отставании >= 3 (было 6)
+sh.EMERG_REROLL_GAP = 6   # v15.4k: откат — прогон 10: реболлы жгли кэш
+                           # (6x до ) вместо покупок, Flint 9%->56%
 
 _CUR_GS = {}
 
