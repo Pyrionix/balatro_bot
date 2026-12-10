@@ -79,17 +79,32 @@ def _evaluate_card_flush(card, owned_keys=(), hands_data=None, top=None):
     if not e:
         return e, tag, why
     if key in FLUSH_JOKERS:
-        e += FLUSH_BOOST
-        why += f' [флеш-стек +{FLUSH_BOOST}]'
+        # v15.4g: eff уже забучен в JOKER_DB — только метка
+        why += ' [флеш-стек]'
     elif key in SUIT_JOKERS:
-        e += FLUSH_BOOST // 2
-        why += f' [масть-стек +{FLUSH_BOOST // 2}]'
+        why += ' [масть-стек]'
     elif key == 'c_jupiter':
         e += JUPITER_BOOST
         why += f' [ЮПИТЕР: ядро флеш-стека +{JUPITER_BOOST}]'
+    elif tag == 'planet':
+        # v15.4g: приоритет Юпитера (правило юзера) — прочие планеты вниз
+        e = max(1, e // 2)
+        why += ' [не Юпитер — приоритет ниже]'
     return e, tag, why
 
 sh.evaluate_card = _evaluate_card_flush
+
+# v15.4g: буст eff флеш-джокеров В БД — иначе логика ЗАМЕНЫ (shop.decide)
+# сравнивает базовый eff и продаёт, например, j_crafty (+6 флеш-стек)
+# ради Mystic Summit (eff 5). combat_power тоже видит честную силу.
+for _bk in FLUSH_JOKERS:
+    _bi = sh.JOKER_DB.get(_bk)
+    if _bi:
+        sh.JOKER_DB[_bk] = (_bi[0], _bi[1], _bi[2] + FLUSH_BOOST)
+for _bk in SUIT_JOKERS:
+    _bi = sh.JOKER_DB.get(_bk)
+    if _bi:
+        sh.JOKER_DB[_bk] = (_bi[0], _bi[1], _bi[2] + FLUSH_BOOST // 2)
 # Частоты рук для выбора планет/топ-руки: флеш станет основной рукой
 sh.HAND_FREQ = dict(sh.HAND_FREQ)
 sh.HAND_FREQ.update({'Pair': 0.25, 'Two Pair': 0.12, 'Three of a Kind': 0.08,

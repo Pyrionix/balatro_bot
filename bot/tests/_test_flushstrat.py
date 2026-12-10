@@ -226,6 +226,13 @@ wd = [p for p in plan if p[0] == 'c_world']
 check('v15.4f: world из слота активируется (0 S в руке — не блокер)',
       len(wd) == 1 and len(wd[0][1]) == 3)
 blf._COMMITTED_SUIT = None
+# 19c) v15.4g: eff флеш-джокеров в БД (для логики ЗАМЕНЫ); не-Юпитер — вниз
+check('v15.4g: j_crafty в JOKER_DB с бустом (+6)',
+      sh.JOKER_DB['j_crafty'][2] >= 2 + blf.FLUSH_BOOST)
+ep, _, wyp = blf._evaluate_card_flush({'key': 'c_mercury'})
+epj, _, _ = blf._evaluate_card_flush({'key': 'c_jupiter'})
+check('v15.4g: не-Юпитер планета приоритетнее не ниже Юпитера',
+      epj > ep)
 # 20) v15.4d: Chariot — Steel enhanced
 blf._CUR_GS.clear()
 blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],
