@@ -264,8 +264,14 @@ _a = blf.bb.affinity_suits(['Greedy Joker'])
 check('v15.4m: affinity включает зафиксированную масть',
       '♠' in _a and '♦' in _a)
 blf._COMMITTED_SUIT = None
+blf._CUR_GS.clear()   # v15.4n: мягкий порог читает _CUR_GS — очищаем
 _a2 = blf.bb.affinity_suits(['Greedy Joker'])
 check('v15.4m: без-committed нет бонуса', '♠' not in _a2)
+blf._CUR_GS.update(mk(['S_2', 'S_4', 'S_9', 'D_3', 'H_5'],
+                      deck=['S_2', 'S_4', 'S_9', 'D_3', 'H_5', 'C_7']))
+_a3 = blf.bb.affinity_suits([])
+check('v15.4n: мягкий порог — доминанта 60% ведёт аффинити', '♠' in _a3)
+blf._CUR_GS.clear()
 # 20) v15.4d: Chariot — Steel enhanced
 blf._CUR_GS.clear()
 blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],

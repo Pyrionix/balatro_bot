@@ -378,8 +378,15 @@ _orig_affinity_suits = bb.affinity_suits
 
 def _affinity_suits_flush(joker_names):
     aff = set(_orig_affinity_suits(joker_names))
-    if _COMMITTED_SUIT:
-        aff.add(SUIT_MAP[_COMMITTED_SUIT])
+    suit = _COMMITTED_SUIT
+    if not suit and _CUR_GS:
+        # v15.4n: мягкий порог 30% — до 35% аффинити уже ведёт по доминанте
+        # (прогон 13, ран 912: 33% не давали масти даже аффинити)
+        t, share = deck_suit_share(_CUR_GS)
+        if t and share >= FLUSH_COMMIT_SHARE:
+            suit = t
+    if suit:
+        aff.add(SUIT_MAP[suit])
     return aff
 
 bb.affinity_suits = _affinity_suits_flush
@@ -673,6 +680,7 @@ def reorder_for_first_card(gs, idxs):
     return perm, new_idxs, note
 
 FLUSH_SIGIL_SHARE = 0.35   # правило юзера 10.12: см. plan_hand_modifiers
+FLUSH_COMMIT_SHARE = 0.30  # v15.4n: коммит целевой масти для аффинити-сбросов
 
 def deck_suit_share(gs):
     """(масть-доминанта, её доля) по остатку КОЛОДЫ из API.
