@@ -280,6 +280,15 @@ blf._CUR_GS.update(mk(['D_A', 'H_K', 'D_Q', 'D_J', 'S_T'],
 _a4 = blf.bb.affinity_suits([])
 check('v15.4p: рука D×3 -> аффинити держит дамы', '♦' in _a4)
 blf._CUR_GS.clear()
+# v15.4s: доминанта колоды (H) + рука H×3 и D×3 -> бережем ОБЕ масти
+blf._COMMITTED_SUIT = None
+blf._CUR_GS.update(mk(['H_A', 'H_K', 'H_Q', 'D_3', 'D_5', 'D_8'],
+                      deck=['H_A', 'H_K', 'H_Q', 'H_J', 'D_3', 'D_5',
+                            'D_8', 'S_9']))
+_a5 = blf.bb.affinity_suits([])
+check('v15.4s: колода H-доминанта + рука H×3/D×3 -> aff = ♥ и ♦',
+      {'♥', '♦'} <= _a5)
+blf._CUR_GS.clear()
 # 20) v15.4d: Chariot — Steel enhanced
 blf._CUR_GS.clear()
 blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],

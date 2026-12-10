@@ -378,16 +378,19 @@ _orig_affinity_suits = bb.affinity_suits
 
 def _affinity_suits_flush(joker_names):
     aff = set(_orig_affinity_suits(joker_names))
-    suit = _COMMITTED_SUIT
-    if not suit and _CUR_GS:
+    v154s_suits = []
+    t, share = (None, 0.0)
+    if _CUR_GS:
         # v15.4n: мягкий порог 30% — до 35% аффинити уже ведёт по доминанте
         # (прогон 13, ран 912: 33% не давали масти даже аффинити)
         t, share = deck_suit_share(_CUR_GS)
         if t and share >= FLUSH_COMMIT_SHARE:
-            suit = t
-    if not suit and _CUR_GS:
+            v154s_suits.append(t)
+    if _CUR_GS and not _COMMITTED_SUIT:
         # v15.4p: 3+ карты одной масти в руке — бережём её (рыбалка на флеш
         # под The Mouth: прогон 15, ран 912 — дамы D_8/D_Q ушли в сброс)
+        # v15.4s: union с доминантой колоды — прогон 18, ран 912: колода
+        # H-доминантная вела аффинити, дамы D×4 в руке гибали в сбросах
         hand = _area_cards(_CUR_GS.get('hand'))
         hc = Counter()
         for c in hand:
@@ -396,11 +399,14 @@ def _affinity_suits_flush(joker_names):
             if '_' in k:
                 hc[k.split('_')[0]] += 1
         if hc:
-            s, n = hc.most_common(1)[0]
-            if n >= 3:
-                suit = s
-    if suit:
-        aff.add(SUIT_MAP[suit])
+            for s, n in hc.items():
+                if n >= 3:
+                    v154s_suits.append(s)
+    if _COMMITTED_SUIT:
+        v154s_suits.append(_COMMITTED_SUIT)
+    for su in v154s_suits:
+        if su in SUIT_MAP:
+            aff.add(SUIT_MAP[su])
     return aff
 
 bb.affinity_suits = _affinity_suits_flush
