@@ -1010,6 +1010,7 @@ def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило ю�
                 mouth_type = None
             eye_played = set()   # раунд начался — счётчик типов обнулён
             mouth_type = None    # новый раунд — тип The Mouth выбирается заново
+            mouth_first_type = None  # v15.4r: фактический лок = первая сыгранная
             current_blind = ('boss' if blind.get('type') == 'BOSS'
                              else blind.get('name', '?').lower())
             blind_ante = gs['ante_num']     # запоминаем анту ДО select
@@ -1065,6 +1066,23 @@ def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило ю�
             log(f"MCTS {kind}: {' '.join(cards)} "
                 f"(нужно ещё {need}, сбросов: {rnd['discards_left']}) "
                 f"[уровни: {lv_s}]")
+            # v15.4r: The Mouth в этой игре лочит тип ПЕРВОЙ сыгранной руки
+            # (не анонсированный коммит). После первой игры — MCTS предлагает
+            # только фактический тип: ран 912 — три хода в ноль после High Card.
+            if kind == 'play' and mouth_active and mouth_first_type is None:
+                try:
+                    hmap2 = {c['key']: _bb_card(c)
+                             for c in _area_cards(gs.get('hand'))}
+                    played2 = [hmap2.get(k) or bb.Card(*parse_card(k))
+                               for k in cards]
+                    ft = bb.classify(played2)[0]
+                    mouth_first_type = ft
+                    if ft != mouth_type:
+                        log(f'[босс] THE MOUTH: фактический лок \'{ft}\' '
+                            f'(первая сыгранная) — дальше только этот тип')
+                    mouth_type = ft
+                except Exception:
+                    pass
             if kind == 'play' and eye_active and len(idxs) == 5:
                 # фиксируем тип руки для The Eye: MCTS не предложит его снова
                 try:
