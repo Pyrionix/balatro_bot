@@ -323,7 +323,8 @@ def parse_boss_debuff(effect):
     return frozenset(su for word, su in _DEBUFF_SUITS if word in t)
 
 def _state_from_gs(gs, boss_suits=frozenset(), no_repeat=False,
-                   played_types=frozenset(), mouth_type=None):
+                   played_types=frozenset(), mouth_type=None,
+                   boss_cards=frozenset()):
     """Собрать локальное состояние из gamestate (общий код для MCTS и выбора
     типа The Mouth)."""
     hand = [_bb_card(c) for c in _area_cards(gs.get('hand'))]
@@ -359,16 +360,19 @@ def _state_from_gs(gs, boss_suits=frozenset(), no_repeat=False,
                 for name, h in (gs.get('hands') or {}).items()}
     s.score = 0
     s.boss_suits = boss_suits        # дебафнутые масти босса (правило 09.12)
+    s.boss_cards = boss_cards        # v15.4x: The Pillar — дебафнутые карты
     s.no_repeat = no_repeat          # The Eye: типы рук не повторять (09.12)
     s.played_types = played_types    # уже сыгранные типы этого раунда
     s.mouth_type = mouth_type        # The Mouth: единственный тип руки (09.12)
     return s
 
 def mcts_action(gs, need, iterations=800, boss_suits=frozenset(),
-                no_repeat=False, played_types=frozenset(), mouth_type=None):
+                no_repeat=False, played_types=frozenset(), mouth_type=None,
+                boss_cards=frozenset()):
     """Собрать локальное состояние из gamestate и вернуть решение MCTS."""
     s = _state_from_gs(gs, boss_suits=boss_suits, no_repeat=no_repeat,
-                       played_types=played_types, mouth_type=mouth_type)
+                       played_types=played_types, mouth_type=mouth_type,
+                       boss_cards=boss_cards)
     s.target = need
     act, _ = bb.choose_action(s, iterations=iterations, depth_limit=2, value=True)
     return act
@@ -955,6 +959,10 @@ def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило ю�
     death_blind = None        # на каком блайнде умерли (для сводки 'boss')
     boss_info = None          # диагностика: имя/эффект Текущего босса
     boss_debuff = frozenset() # дебафнутые масти босса (правило 09.12)
+    # v15.4x: The Pillar — «Cards played previously this Ante are debuffed»
+    pillar_active = False     # дебафф ПО КАРТАМ (ран 911: ante 6, The Pillar)
+    played_ante = set()       # (rank, suit-символ) сыгранных карт ТЕКУЩЕЙ анты
+    last_ante_seen = None
     eye_active = False        # босс The Eye: типы рук не повторять (09.12)
     mouth_active = False      # босс The Mouth: один тип руки за раунд (09.12)
     mouth_type = None         # тип руки-коммита, выбран в начале раунда
@@ -971,6 +979,10 @@ def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило ю�
     while steps < 250:
         steps += 1
         st, rnd = gs['state'], gs['round']
+        # v15.4x: новая анта — счётчик сыгранных карт The Pillar обнулён
+        if gs.get('ante_num') != last_ante_seen:
+            last_ante_seen = gs.get('ante_num')
+            played_ante = set()
         if st == 'MENU':
             gs = call('start', {'deck': 'RED', 'stake': 'WHITE'})
             log('=== перезапуск ранга из MENU ===')
@@ -998,6 +1010,13 @@ def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило ю�
                 if boss_debuff:
                     log(f"[босс] дебафф масти: {' '.join(sorted(boss_debuff))}"
                         f" — карты этой масти вне комбинаций уходят в сброс")
+                # v15.4x: The Pillar — дебафф ранее сыгранных в анте КАРТ
+                pillar_active = ('played previously'
+                                 in boss_info['effect'].lower()
+                                 or boss_info['name'] == 'The Pillar')
+                if pillar_active:
+                    log(f"[босс] THE PILLAR: дебафф {len(played_ante)} карт, "
+                        'сыгранных в этой анте ранее — MCTS их избегает')
                 # правило юзера 09.12: The Eye — каждый тип руки один раз
                 eff = boss_info['effect'].lower()
                 eye_active = (boss_info['name'] == 'The Eye'
@@ -1017,6 +1036,7 @@ def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило ю�
             else:
                 boss_info = None
                 boss_debuff = frozenset()
+                pillar_active = False   # v15.4x: не-босс — дебаффа карт нет
                 eye_active = False
                 mouth_active = False
                 mouth_type = None
@@ -1066,10 +1086,21 @@ def main(seed=None, max_ante=9):   # 9 = «до анте 8» (правило ю�
             # Работаем только с MCTS (greedy-эвристика убрана из сравнений).
             kind, idxs = mcts_action(gs, need, iterations=iters,
                                      boss_suits=boss_debuff,
+                                     boss_cards=(frozenset(played_ante)
+                                                 if pillar_active
+                                                 else frozenset()),
                                      no_repeat=eye_active,
                                      played_types=frozenset(eye_played),
                                      mouth_type=mouth_type)
             cards = [gs['hand']['cards'][i]['key'] for i in idxs]
+            # v15.4x: The Pillar — фиксируем сыгранные карты текущей анты
+            if kind == 'play':
+                for k in cards:
+                    try:
+                        rk, su = parse_card(k)
+                        played_ante.add((rk, SUIT_MAP[su]))
+                    except Exception:
+                        pass
             # уровни рук (планеты) — видно по логам, учитывал ли MCTS прокачку
             lv = {n: (h or {}).get('level', 1)
                   for n, h in (gs.get('hands') or {}).items()}
