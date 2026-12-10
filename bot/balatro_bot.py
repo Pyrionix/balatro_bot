@@ -247,21 +247,27 @@ def affinity_suits(joker_names):
     return {AFFINITY[j] for j in joker_names if j in AFFINITY}
 
 def score_play(hand, idxs, joker_names, levels=None, deck=None, discards_left=0,
-               hands_left=1):
+               hands_left=1, deb=None):
     """Подсчёт очков за розыгрыш: (итог, имя руки, chips, mult).
 
     levels — уровни рук из run info (планеты), deck/discards_left/hands_left —
     для динамических джокеров (Blue Joker, Banner, Mystic Summit, Acrobat).
     xmult-джокеры перемножают.
+    deb (v15.4v) — дебафнутые боссом масти: карты этой масти НЕ дают чипсов и
+    эффектов (ран 914: The Window ♦ — MCTS играл D_A D_T, считая дамы计分).
+    Тип руки определяется по-прежнему по всем картам (как в игре).
     """
     cards = [hand[i] for i in idxs]
     name, scoring = classify(cards)
     chips, mult = hand_base(name, levels)
-    chips += sum(cards[i].chips for i in scoring)    # фишки计分 карт
+    chips += sum(cards[i].chips for i in scoring
+                 if not (deb and cards[i].suit in deb))  # фишки计分 карт
     # v15.3: enhancers и editions СЧИТЫВАЮТСЯ (персистентны до конца рана)
     mul = 1.0
     for i in scoring:
         c = cards[i]
+        if deb and c.suit in deb:
+            continue                               # дебафф: эффект гаснет
         if c.enh == 'bonus':       chips += 30       # +30 фишек
         elif c.enh == 'mult':      mult += 4         # +4 mult
         elif c.enh == 'glass':     mul *= 2          # x2 (риск 25%: игнорируем)
@@ -321,7 +327,8 @@ class State:
         kind, idxs = action
         if kind == 'play':
             gained, name, *_ = score_play(s.hand, idxs, s.jokers, s.levels,
-                                        s.deck, s.discards_left, s.hands_left)
+                                        s.deck, s.discards_left, s.hands_left,
+                                        deb=getattr(s, 'boss_suits', frozenset()))
             s.score += gained
             s.hands_left -= 1
             if getattr(s, 'no_repeat', False) and name:
@@ -360,7 +367,9 @@ def best_play(state):
                key=lambda a: score_play(state.hand, a[1], state.jokers,
                                         getattr(state, 'levels', {}),
                                         state.deck, state.discards_left,
-                                        state.hands_left)[0])
+                                        state.hands_left,
+                                        deb=getattr(state, 'boss_suits',
+                                                    frozenset()))[0])
 
 # Ранги, которые «баффает» джокер ПРИ ИГРЕ: при сбросах их бережём, чтобы
 # потом сыграть пару/тройку с ними и получить эффект джокера (урок рана 402:
@@ -540,7 +549,8 @@ def _best_play_av(s):
     for a in all_plays(s.hand):
         gained, nm, _, _ = score_play(s.hand, a[1], s.jokers,
                                       getattr(s, 'levels', {}),
-                                      s.deck, s.discards_left, s.hands_left)
+                                      s.deck, s.discards_left, s.hands_left,
+                                      deb=getattr(s, 'boss_suits', frozenset()))
         if mouth and nm != mouth:
             # The Mouth (правило 09.12): чужой тип — обнулённые очки и сожжённая
             # рука; в роллаутах такие игры не рассматриваем вовсе
@@ -626,7 +636,8 @@ def _actions_for(state, top_plays=8):
     ev = [(score_play(state.hand, a[1], state.jokers,
                       getattr(state, 'levels', {}),
                       state.deck, state.discards_left,
-                      state.hands_left), a) for a in plays]
+                      state.hands_left,
+                      deb=getattr(state, 'boss_suits', frozenset())), a) for a in plays]
     ev.sort(key=lambda t: t[0][0], reverse=True)
     # The Eye (правило юзера 09.12): сыгранные в раунде типы рук запрещены —
     # исключаем их из предложений, MCTS рыбачит на новый тип. Если всех типов
@@ -719,7 +730,8 @@ def _synth_power(state, name):
     cards = [Card(r, su) for r, su in _SYNTH_HANDS[name]]
     g, _, _, _ = score_play(cards, list(range(len(cards))), state.jokers,
                             getattr(state, 'levels', {}), state.deck,
-                            state.discards_left, state.hands_left)
+                            state.discards_left, state.hands_left,
+                            deb=getattr(state, 'boss_suits', frozenset()))
     return g
 
 def pick_mouth_type(state):
@@ -732,7 +744,8 @@ def pick_mouth_type(state):
     for a in all_plays(state.hand):
         g, nm, _, _ = score_play(state.hand, a[1], state.jokers, levels,
                                  state.deck, state.discards_left,
-                                 state.hands_left)
+                                 state.hands_left,
+                                 deb=getattr(state, 'boss_suits', frozenset()))
         if nm not in by_name or g > by_name[nm]:
             by_name[nm] = g
     best, best_p = None, -1.0

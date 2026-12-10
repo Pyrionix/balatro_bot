@@ -303,6 +303,22 @@ _a7 = blf.bb.affinity_suits([])
 check('v15.4u: рука ровная + колода C 31% -> aff = только ♣',
       '♣' in _a7 and '♦' not in _a7)
 blf._CUR_GS.clear()
+# 19h) v15.4v: дебафф босса гасит чипсы/эффекты дебафнутой масти (ран 914:
+# The Window ♦ — MCTS играл дамы, считая их计分; пара с дебафнутой тройкой)
+_c = blf.bb.Card
+_hand = [_c(3, '♦'), _c(3, '♦'), _c(8, '♠'), _c(8, '♠'), _c(2, '♥')]
+_g0, n0, _, _ = blf.bb.score_play(_hand, [0, 1, 2, 3, 4], [])
+_g1, n1, _, _ = blf.bb.score_play(_hand, [0, 1, 2, 3, 4], [], deb=frozenset({'♦'}))
+check('v15.4v: дебафф ♦ гасит очки пары дам', n0 == n1 == 'Two Pair' and _g1 < _g0)
+# дебафнутый флеш: тип распознаётся (масть считается), но чипсы гасятся
+_hf = [_c(13, '♦'), _c(11, '♦'), _c(9, '♦'), _c(6, '♦'), _c(4, '♦')]
+_f0, nf0, ch0, _ = blf.bb.score_play(_hf, [0, 1, 2, 3, 4], [],
+                                      levels={'Flush': 1})
+_f1, nf1, ch1, _ = blf.bb.score_play(_hf, [0, 1, 2, 3, 4], [],
+                                      levels={'Flush': 1},
+                                      deb=frozenset({'♦'}))
+check('v15.4v: дебафнутый флеш — тип есть, чипсы гасятся',
+      nf1 == 'Flush' and ch1 < ch0 and _f1 < _f0)
 # 20) v15.4d: Chariot — Steel enhanced
 blf._CUR_GS.clear()
 blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],
