@@ -648,10 +648,13 @@ def _actions_for(state, top_plays=8):
             ev = ev_m
         elif state.discards_left > 0:
             # сыгрываемого типа нет: сбрасываем одиночки (дубли ранга бережём —
-            # из них рыбачим коммит-тип)
+            # из них рыбачим коммит-тип). v15.4q: аффинити-масти тоже бережём
+            # (ран 912: дамы D_4/D_J ушли в сброс при рыбалке на флеш)
+            aff = affinity_suits(getattr(state, 'jokers', ()))
             cnts = Counter(c.rank for c in state.hand)
             order = sorted(range(len(state.hand)),
-                           key=lambda i: (cnts[state.hand[i].rank] >= 2,
+                           key=lambda i: (state.hand[i].suit in aff,
+                                          cnts[state.hand[i].rank] >= 2,
                                           state.hand[i].rank))
             return [('discard', order[:5])]
         # нет сбросов и нет сыгрываемого типа — вынужденная игра (лучшая из
