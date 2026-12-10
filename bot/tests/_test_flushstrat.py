@@ -123,11 +123,15 @@ st = [p for p in plan if p[0] == 'c_moon']
 check('c_moon: 3 цели НЕ-трефы',
       len(st) == 1 and sorted(st[0][1]) == [2, 3, 4])
 
-# 10) масть-таро НЕ красит в масть, которой нет в руке (порог 2 не пройден)
+# 10) v15.4f: таро в СЛОТЕ активируется всегда (порог 2 — только для паков)
+blf._COMMITTED_SUIT = None
 g = mk(['H_2', 'D_3', 'C_5', 'S_7', 'H_9'], cons=['c_moon'],
        deck=['C_2', 'C_5', 'C_9', 'H_3', 'D_4'])
 plan = blf.plan_hand_modifiers(g)
-check('таро мимо порога не тратим', not any(k == 'c_moon' for k, _, _ in plan))
+st = [p for p in plan if p[0] == 'c_moon']
+check('v15.4f: moon из слота — активация (1 C в руке не блокер)',
+      len(st) == 1 and len(st[0][1]) == 3)
+blf._COMMITTED_SUIT = None
 
 # 11) sigil (когда взят) вытесняет таро/lovers: рука H 2/6 = 33% < 35%
 g = mk(['H_2', 'D_3', 'C_5', 'S_7', 'H_9', 'D_J'],
@@ -205,6 +209,23 @@ blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'C_K', 'H_3'],
                       deck=['C_2', 'C_5', 'C_9', 'C_K', 'H_3', 'D_4', 'S_7', 'H_K']))
 es2, _, _ = blf._evaluate_card_flush({'key': 'c_sigil'})
 check('shop: Sigil 10 без доминанты, 0 при 4/8 треф', es == 10 and es2 == 0)
+# 19b) v15.4f: оценка suit-таро фиксирует целевую масть; world из слота
+#      активируется без порога target_n в руке
+blf._COMMITTED_SUIT = None
+blf._CUR_GS.clear()
+blf._CUR_GS.update(mk(['S_2', 'S_4', 'D_3', 'D_6', 'H_5', 'C_7'],
+                      deck=['S_2', 'S_4', 'D_3', 'D_6', 'H_5', 'C_7']))
+ew, _, _ = blf._evaluate_card_flush({'key': 'c_world'})
+check('v15.4f: оценка world коммитит S (2/6=33%)',
+      ew == 9 and blf._COMMITTED_SUIT == 'S')
+blf._COMMITTED_SUIT = None
+plan = blf.plan_hand_modifiers(mk(['H_2', 'D_3', 'C_5', 'H_9', 'D_J'],
+                                  cons=['c_world'],
+                                  deck=['S_2', 'S_4', 'S_7', 'D_3', 'H_5', 'C_9', 'D_J', 'H_2']))
+wd = [p for p in plan if p[0] == 'c_world']
+check('v15.4f: world из слота активируется (0 S в руке — не блокер)',
+      len(wd) == 1 and len(wd[0][1]) == 3)
+blf._COMMITTED_SUIT = None
 # 20) v15.4d: Chariot — Steel enhanced
 blf._CUR_GS.clear()
 blf._CUR_GS.update(mk(['C_2', 'C_5', 'C_9', 'H_3', 'D_4'],

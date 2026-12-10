@@ -68,6 +68,11 @@ def _evaluate_card_flush(card, owned_keys=(), hands_data=None, top=None):
             tgt = deck_target_suit(gs)
             suit = SUIT_TAROT.get(key)
             if suit == tgt:
+                # v15.4f: фиксируем цель СЕЙЧАС — иначе к активации из слота
+                # доминанта дрейфует и таро никогда не используется
+                global _COMMITTED_SUIT
+                if not _COMMITTED_SUIT:
+                    _COMMITTED_SUIT = tgt
                 return 9, 'stack', f'[стек] {key}: 3 карты -> {tgt} (масть)'
             return 0, 'other', f'{key}: чужая масть — не для стека'
     e, tag, why = _orig_evaluate_card(card, owned_keys, hands_data, top)
@@ -695,7 +700,7 @@ def plan_hand_modifiers(gs):
     # 5) Масть-таро: перекрасить 3 НЕ-целевые карты в целевую масть колоды
     #    (порог 2: даже издалека копаем стек; enhancement сохраняется).
     #    Sigil уже конвертил всю руку — пропускаем, чтобы не тратить зря.
-    if not sigil_planned and target_n >= 2:
+    if not sigil_planned:
         for k, suit in SUIT_TAROT.items():
             if suit == target:
                 tg = pack_targets_for(gs, k)
